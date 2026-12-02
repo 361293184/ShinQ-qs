@@ -120,7 +120,7 @@ export const INSTALLED_APPS: AppConfig[] = [
   { id: AppID.Appearance, name: '外观', icon: 'Appearance', color: 'slate' },
   { id: AppID.Settings, name: '设置', icon: 'Settings', color: 'slate' },
   { id: AppID.Guidebook, name: '攻略本', icon: 'Guidebook', color: 'slate' },
-  { id: AppID.RealityBridge, name: '现实桥', icon: 'RealityBridge', color: 'lime' },
+  // { id: AppID.RealityBridge, name: '现实桥', icon: 'RealityBridge', color: 'lime' }, // Hidden（代码保留，取消注释即恢复）
   { id: AppID.LifeSim, name: '都市人生', icon: 'LifeSim', color: 'purple' },
   { id: AppID.SpecialMoments, name: '特别时光', icon: 'SpecialMoments', color: 'pink' },
   { id: AppID.Music, name: '音乐', icon: 'Music', color: 'rose' },
@@ -135,6 +135,7 @@ export const HIDDEN_APP_NAMES: Partial<Record<AppID, string>> = {
   [AppID.WorldHome]: '家园',
   // 微信读书已从桌面隐藏（代码保留），补上中文名以免使用统计里显示成裸 id。
   [AppID.Weread]: '微信读书',
+  [AppID.RealityBridge]: '现实桥',
 };
 
 export const DOCK_APPS = [AppID.Chat, AppID.GroupChat, AppID.Social, AppID.Settings];
