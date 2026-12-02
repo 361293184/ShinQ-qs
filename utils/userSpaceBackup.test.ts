@@ -469,3 +469,45 @@ it('inherits voice bytes by reference without losing the original voice', async 
     expect(inherited.blobRef).toBe(original.blobRef);
     expect(await (await DB.getBlobAsset(inherited.blobRef.slice(8)))!.text()).toBe('voice-bytes');
 });
+
+describe('upstream-compatible export', () => {
+    const seed = async () => {
+        for (const id of ['default', 'u_backup']) {
+            const db = await openSpaceDB(id);
+            await commitSpaceRows(db, {
+                fanwai_stories: [{ id: 'fw-1', title: '番外' }],
+                collected_letters: [{ id: 'cl-1', title: '来信' }],
+            });
+        }
+    };
+    const archiveOf = async (compatible: boolean) => {
+        const blob = await exportUserSpaces('full', 'all', undefined, false, undefined, compatible);
+        const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+        const manifest = JSON.parse(await zip.file('user-spaces.json')!.async('string'));
+        return { zip, manifest };
+    };
+
+    it('普通导出带着两张自研表，兼容导出整块摘掉', async () => {
+        await seed();
+        const normal = await archiveOf(false);
+        expect(normal.manifest.spaces[0].stores).toHaveProperty('fanwai_stories');
+        expect(normal.manifest.spaces[0].stores).toHaveProperty('collected_letters');
+
+        const compatible = await archiveOf(true);
+        for (const space of compatible.manifest.spaces) {
+            expect(space.stores).not.toHaveProperty('fanwai_stories');
+            expect(space.stores).not.toHaveProperty('collected_letters');
+        }
+        const names = Object.keys(compatible.zip.files);
+        expect(names.some(name => name.includes('/fanwai_stories.'))).toBe(false);
+        expect(names.some(name => name.includes('/collected_letters.'))).toBe(false);
+    });
+
+    it('兼容导出不会清掉本机的两张表', async () => {
+        await seed();
+        await archiveOf(true);
+        const db = await openSpaceDB('default');
+        expect((await readSpaceStore(db, 'fanwai_stories')).map(row => row.id)).toEqual(['fw-1']);
+        expect((await readSpaceStore(db, 'collected_letters')).map(row => row.id)).toEqual(['cl-1']);
+    });
+});

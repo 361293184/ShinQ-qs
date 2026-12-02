@@ -32,6 +32,12 @@ interface SpaceArchive {
     missingAssets?: BackupMissingAsset[];
 }
 const mediaStores = new Set(['characters', 'user_profile', 'themes', 'emojis', 'emoji_categories', 'journal_stickers', 'gallery', 'cc_custom_parts', 'pixel_home_assets', 'pixel_home_layouts', 'messages', 'assets', 'collab_assets', 'daily_schedule', 'bank_data']);
+/**
+ * 二改自研表，上游 v3.17（master@7d41720）的 IndexedDB 里没有它们。
+ * 带进备份会让上游导入在 objectStoreNames.contains(table) 处抛「备份数据表无效」。
+ * 只在这两条表的分片上跳过；本机数据库不动，导回二改版时原有数据仍在。
+ */
+const UPSTREAM_INCOMPATIBLE_STORES = new Set(['fanwai_stories', 'collected_letters']);
 const mediaAsset = (id: string) => id === 'friend_feed_v1' || !isActivityTextAsset(id);
 const privateLocalExcluded = (key: string) => /location|geolocation|latitude|longitude|privacy|user_spaces_catalog|import.*progress/i.test(key);
 export function spaceMediaRow(store: string, row: any) {
@@ -54,10 +60,10 @@ export function spaceMediaRow(store: string, row: any) {
 }
 
 /** One ZIP for all spaces; metadata is streamed in bounded pages, bytes deduped by content. */
-export async function exportUserSpaces(mode: Mode, scope: 'current' | 'all', onProgress?: (text: string) => void, includeBackendConnection = false, onMissingAssets?: (items: BackupMissingAsset[]) => void): Promise<Blob> {
-    return withSharedAssetLock('shared', () => exportUserSpacesUnderLease(mode, scope, onProgress, includeBackendConnection, onMissingAssets));
+export async function exportUserSpaces(mode: Mode, scope: 'current' | 'all', onProgress?: (text: string) => void, includeBackendConnection = false, onMissingAssets?: (items: BackupMissingAsset[]) => void, upstreamCompatible = false): Promise<Blob> {
+    return withSharedAssetLock('shared', () => exportUserSpacesUnderLease(mode, scope, onProgress, includeBackendConnection, onMissingAssets, upstreamCompatible));
 }
-async function exportUserSpacesUnderLease(mode: Mode, scope: 'current' | 'all', onProgress: ((text: string) => void) | undefined, includeBackendConnection: boolean, onMissingAssets?: (items: BackupMissingAsset[]) => void): Promise<Blob> {
+async function exportUserSpacesUnderLease(mode: Mode, scope: 'current' | 'all', onProgress: ((text: string) => void) | undefined, includeBackendConnection: boolean, onMissingAssets: ((items: BackupMissingAsset[]) => void) | undefined, upstreamCompatible: boolean): Promise<Blob> {
     const zip = createBackupArchive(), files = new Set<string>(), refs = new Set<string>();
     const manifest: SpaceArchive = { format: 'sully-user-spaces', version: 1, mode, spaces: [], settings: {}, blobs: [] };
     const addBytes = async (blob: Blob): Promise<string> => {
@@ -123,6 +129,7 @@ async function exportUserSpacesUnderLease(mode: Mode, scope: 'current' | 'all', 
         for (const [prefix, database] of [['', db], ['collab_', collaboration]] as const) for (const tableName of Array.from(database.objectStoreNames)) {
             const store = prefix + tableName;
             if (store === 'blob_assets' || store === 'api_call_log' || (mode === 'media_only' && !mediaStores.has(store))) continue;
+            if (upstreamCompatible && UPSTREAM_INCOMPATIBLE_STORES.has(store)) continue;
             let after: IDBValidKey | undefined, part = 0;
             entry.stores[store] = [];
             for (;;) {

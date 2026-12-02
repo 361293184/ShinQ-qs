@@ -14,6 +14,12 @@ export interface BackupExportOptions {
     userScope?: 'current' | 'all';
     includeBackendConnection?: boolean;
     onMissingAssets?: (items: BackupMissingAsset[]) => void;
+    /**
+     * 兼容导出：跳过二改自研、上游 v3.17 没有的数据表（fanwai_stories / collected_letters）。
+     * 否则上游导入会在 objectStoreNames.contains(table) 处报「备份数据表无效」。
+     * 仅影响导出内容，不改本机数据库——导回二改版时这两张表的现有数据不会被清空。
+     */
+    upstreamCompatible?: boolean;
 }
 
 const names: Record<string, string> = {

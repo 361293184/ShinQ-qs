@@ -3862,7 +3862,7 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
               const result = await exportUserSpaces(mode, exportOptions.userScope || 'current', message => setSysOperation({ status: 'processing', message, progress: 30 }), includeBackendConnection, items => {
                   exportOptions.onMissingAssets?.(items);
                   if (items.length) addToast(missingBackupAssetsSummary(items), 'info');
-              });
+              }, exportOptions.upstreamCompatible === true);
               setSysOperation({ status: 'idle', message: '', progress: 0 });
               return result;
           }
@@ -4442,6 +4442,10 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
           const companionVoiceAssetIdsForBackup = new Set<string>();
 
           for (const storeName of storesToProcess) {
+              // 兼容导出：上游 v3.17 没有 fanwai_stories / collected_letters 两张表，
+              // 带进备份会让上游导入在 objectStoreNames.contains(table) 处报「备份数据表无效」。
+              // 这里只跳过导出分片，本机数据库和已有数据一律不动。
+              if (exportOptions.upstreamCompatible && (storeName === 'fanwai_stories' || storeName === 'collected_letters')) continue;
               currentStep++;
               setSysOperation({
                   status: 'processing',

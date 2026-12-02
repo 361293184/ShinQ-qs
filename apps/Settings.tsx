@@ -2146,8 +2146,9 @@ const Settings: React.FC = () => {
       }
   };
 
-  const handleExport = async (mode: 'text_only' | 'media_only' | 'full') => {
+  const handleExport = async (mode: 'text_only' | 'media_only' | 'full', upstreamCompatible = false) => {
       trackEvent('导出本地备份', { scope: mode });
+      const compatSuffix = upstreamCompatible ? '_compat' : '';
       try {
           // 二次确认：整包备份（full / text_only）本就包含你的 API 密钥等设置——这是预期行为，
           // 但绝不能发给别人。media_only 只有媒体、不含密钥，视为可分享。
@@ -2167,7 +2168,7 @@ const Settings: React.FC = () => {
 
           // Trigger export (Context handles loading state UI)
           setExportMissingAssets([]);
-          const blob = await exportSystem(mode, { userScope: exportUserScope, onMissingAssets: setExportMissingAssets });
+          const blob = await exportSystem(mode, { userScope: exportUserScope, onMissingAssets: setExportMissingAssets, upstreamCompatible });
           backupRecordPendingRef.current = true;
           
           if (Capacitor.isNativePlatform()) {
@@ -2175,7 +2176,7 @@ const Settings: React.FC = () => {
               // 一股脑塞进内存，WebView 容易 OOM 闪退。改成按 3MiB 切片，每片转成纯
               // base64 再 appendFile 追加。先写临时文件，全部写完才改名+分享；中途任何
               // 一步失败都删掉残片，避免留下一个看着像成功、其实损坏的 .zip。
-              const fileName = `Sully_Backup_${mode}_${Date.now()}.zip`;
+              const fileName = `Sully_Backup_${mode}${compatSuffix}_${Date.now()}.zip`;
               const tempName = `${fileName}.part`;
 
               // 读一个 Blob 分片为纯 base64（去掉 data:...;base64, 前缀）。
@@ -2220,7 +2221,7 @@ const Settings: React.FC = () => {
               const url = URL.createObjectURL(blob);
               downloadUrlRef.current = url;
               setDownloadUrl(url);
-              const fileName = 'Sully_Backup_' + mode + '_' + new Date().toISOString().slice(0,10) + '.zip';
+              const fileName = 'Sully_Backup_' + mode + compatSuffix + '_' + new Date().toISOString().slice(0,10) + '.zip';
               setDownloadFileName(fileName);
               setShowExportModal(true);
 
@@ -2234,7 +2235,7 @@ const Settings: React.FC = () => {
           }
           const result = await shareOrDownloadBlob({
               blob,
-              fileName: `Sully_Backup_${mode}_${new Date().toISOString().slice(0, 10)}.zip`,
+              fileName: `Sully_Backup_${mode}${compatSuffix}_${new Date().toISOString().slice(0, 10)}.zip`,
               shareTitle: 'Sully Backup',
               nativeChunked: true,
           });
@@ -3018,6 +3019,13 @@ const Settings: React.FC = () => {
                     <div className="p-2 bg-white/20 rounded-full"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5m8.25 3v6.75m0 0-3-3m3 3 3-3M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125Z" /></svg></div>
                     <span>整合导出 (文字+媒体)</span>
                 </button>
+                <button
+                    onClick={() => handleExport('full', true)}
+                    title="跳过二改自研的番外收藏 / 来信收藏两张表，导出的备份可被上游原版 SullyOS 导入；本机这两类数据不受影响"
+                    className="w-full mt-2 py-2 rounded-xl border border-dashed border-violet-200 bg-violet-50/60 text-[11px] font-bold text-violet-600 active:scale-[0.99] transition-all"
+                >
+                    兼容导出（给上游原版用）
+                </button>
             </div>
 
             <p className="text-[10px] text-slate-400 px-1 mb-3 text-center">以下为分步导出，适合低配设备分次备份</p>
@@ -3054,6 +3062,7 @@ const Settings: React.FC = () => {
                 • <b>装扮与搭配</b>: 整合/媒体备份包含桌面主题、聊天装扮、搭配收藏、旧气泡及实际素材，并保留来源权限、角色搭配和投稿更新绑定。纯文字备份不能完整恢复美化。<br/>
                 • <b>作者搬家</b>: 整合备份还包含 Repo 状态、美化偏好和引导记录；已在作者页开启“记住作者身份”时，也携带作者码与密码。导入后恢复这些数据，不会自动登录或投稿。<br/>
                 • <b>语音范围</b>: 整合/媒体备份仅包含已收藏语音，以及 Live2D 开机、触摸预设实际引用的语音；未收藏的聊天、通话等临时语音不会导出。<br/>
+                • <b>兼容导出</b>: 给上游原版 SullyOS 导入用，自动跳过二改自研的番外收藏 / 来信收藏两张表；本机数据不动，导回二改版时这两类收藏仍在。<br/>
                 • 兼容旧版 JSON 备份文件的导入。
             </p>
 
