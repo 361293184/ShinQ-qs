@@ -3021,7 +3021,7 @@ const Settings: React.FC = () => {
                 </button>
                 <button
                     onClick={() => handleExport('full', true)}
-                    title="跳过二改自研的番外收藏 / 来信收藏两张表，导出的备份可被上游原版 SullyOS 导入；本机这两类数据不受影响"
+                    title="跳过二改自研的番外收藏 / 来信收藏 / 小说共读书架三张表，导出的备份可被上游原版 SullyOS 导入；本机数据不受影响"
                     className="w-full mt-2 py-2 rounded-xl border border-dashed border-violet-200 bg-violet-50/60 text-[11px] font-bold text-violet-600 active:scale-[0.99] transition-all"
                 >
                     兼容导出（给上游原版用）
@@ -3062,7 +3062,7 @@ const Settings: React.FC = () => {
                 • <b>装扮与搭配</b>: 整合/媒体备份包含桌面主题、聊天装扮、搭配收藏、旧气泡及实际素材，并保留来源权限、角色搭配和投稿更新绑定。纯文字备份不能完整恢复美化。<br/>
                 • <b>作者搬家</b>: 整合备份还包含 Repo 状态、美化偏好和引导记录；已在作者页开启“记住作者身份”时，也携带作者码与密码。导入后恢复这些数据，不会自动登录或投稿。<br/>
                 • <b>语音范围</b>: 整合/媒体备份仅包含已收藏语音，以及 Live2D 开机、触摸预设实际引用的语音；未收藏的聊天、通话等临时语音不会导出。<br/>
-                • <b>兼容导出</b>: 给上游原版 SullyOS 导入用，自动跳过二改自研的番外收藏 / 来信收藏两张表；本机数据不动，导回二改版时这两类收藏仍在。<br/>
+                • <b>兼容导出</b>: 给上游原版 SullyOS 导入用，自动跳过二改自研的番外收藏 / 来信收藏 / 小说共读书架三张表；本机数据不动，导回二改版时这些数据仍在。<br/>
                 • 兼容旧版 JSON 备份文件的导入。
             </p>
 

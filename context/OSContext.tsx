@@ -4445,7 +4445,7 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
               // 兼容导出：上游 v3.17 没有 fanwai_stories / collected_letters 两张表，
               // 带进备份会让上游导入在 objectStoreNames.contains(table) 处报「备份数据表无效」。
               // 这里只跳过导出分片，本机数据库和已有数据一律不动。
-              if (exportOptions.upstreamCompatible && (storeName === 'fanwai_stories' || storeName === 'collected_letters')) continue;
+              if (exportOptions.upstreamCompatible && (storeName === 'fanwai_stories' || storeName === 'collected_letters' || storeName === 'novel_reader_books')) continue;
               currentStep++;
               setSysOperation({
                   status: 'processing',
