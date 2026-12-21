@@ -1,14 +1,15 @@
 {
   "schemaVersion": 1,
-  "versionCode": 30532,
-  "versionName": "3.5.32",
-  "apkUrl": "https://github.com/qegj567-cloud/SullyOS/releases/download/android-v3.5.32/SullyOS-Android-v3.5.32.apk",
-  "sha256": "09bb897b062add3db5711bcf7de1e7ece9d2b9abe3dd063f3cb801a34e66b629",
-  "sizeBytes": 111781265,
-  "publishedAt": "2026-11-30T20:06:29Z",
+  "versionCode": 30534,
+  "versionName": "3.5.34",
+  "apkUrl": "https://github.com/qegj567-cloud/SullyOS/releases/download/android-v3.5.34/SullyOS-Android-v3.5.34.apk",
+  "sha256": "da4cbf624a85e5d93839e2b4da55ec7e73834a282558f31194575e6c709059d8",
+  "sizeBytes": 113855325,
+  "publishedAt": "2026-12-03T17:16:34Z",
   "releaseNotes": [
-    "十一月开屏感谢信和致谢名录加入月报与工作手记。群聊历史和话题摘要可查看日期，正式版兼容金丝雀的字体与媒体备份。",
-    "金丝雀加入群聊小游戏，优化桌面组件尺寸选择，并修复连续发送多张原图时的回复问题。",
-    "补齐安卓 WebView 录音权限，接入系统闹钟。沿用原签名，可直接覆盖安装。"
+    "Game Night 转正。群聊新增默契避雷、谁最懂 TA、你画我猜，战报和手绘图可以发回群里。私聊支持按住说话、回听和查看转写。",
+    "桌面支持自由摆放图标和组件，横竖屏分别保存布局，并可添加三十多种新组件。",
+    "同行支持镜头与语音互动，生活记录和时光契约加入角色分册、习惯打卡与时光胶囊。",
+    "可以按角色开启应用锁，允许角色临时锁定选定的 App 或聊天窗口。"
   ]
 }

@@ -7,6 +7,7 @@ import { resolveRefToDataUrl } from '../utils/blobRef';
 import { readAssistantMessage, splitInlineThinking } from '../utils/assistantThinking';
 import { safeResponseJson } from '../utils/safeApi';
 import ConfirmDialog from '../components/os/ConfirmDialog';
+import BackButton from '../components/os/BackButton';
 import TokenImg from '../components/os/TokenImg';
 import GallerySelectionBar from '../components/gallery/GallerySelectionBar';
 import GalleryThumb from '../components/gallery/GalleryThumb';
@@ -42,7 +43,7 @@ const Gallery: React.FC = () => {
     const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     // 缩略图长按进多选的定时器，与上面相册卡那个分开，互不干扰
     const thumbPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const [confirmDialog, setConfirmDialog] = useState<{ isOpen: boolean; title: string; message: string; variant: 'danger' | 'warning' | 'info'; onConfirm: () => void; } | null>(null);
+    const [confirmDialog, setConfirmDialog] = useState<{ isOpen: boolean; title: string; message: string; variant: 'danger' | 'warning' | 'info'; confirmText: string; onConfirm: () => void; } | null>(null);
 
     // Album image counts
     const [albumCounts, setAlbumCounts] = useState<Record<string, number>>({});
@@ -234,6 +235,7 @@ const Gallery: React.FC = () => {
             title: '删除照片',
             message: `确定要删除选中的 ${ids.length} 张照片吗？此操作无法撤销。`,
             variant: 'danger',
+            confirmText: '删除',
             onConfirm: () => void runBatchDelete(ids, `已删除 ${ids.length} 张照片`, '批量删除相册照片'),
         });
     }, [selectedIds, images, runBatchDelete]);
@@ -247,6 +249,7 @@ const Gallery: React.FC = () => {
             title: '删除照片',
             message: `确定要删除「${group.label}」的全部 ${ids.length} 张照片吗？此操作无法撤销。`,
             variant: 'danger',
+            confirmText: '删除',
             onConfirm: () => void runBatchDelete(ids, `已删除「${group.label}」的 ${ids.length} 张照片`, '按日期删除相册照片'),
         });
     }, [runBatchDelete]);
@@ -283,6 +286,7 @@ const Gallery: React.FC = () => {
                 title: '删除相册',
                 message: `确定要删除「${char?.name || ''}」的所有照片吗？此操作无法撤销。`,
                 variant: 'danger',
+                confirmText: '删除',
                 onConfirm: async () => {
                     const imgs = await DB.getGalleryImages(charId);
                     // 走批量通道：收藏保留只跑一次，几十上百张也是一次分块事务流
@@ -311,6 +315,7 @@ const Gallery: React.FC = () => {
             title: '删除照片',
             message: '确定要删除这张照片吗？',
             variant: 'danger',
+            confirmText: '删除',
             onConfirm: async () => {
                 await DB.deleteGalleryImages([selectedImage.id]);
                 const remaining = images.filter(img => img.id !== selectedImage.id);
@@ -565,10 +570,8 @@ CRITICAL: Stay in character. If there's conversation context, your comment shoul
     const renderDetail = () => selectedImage && (
         <div className="flex flex-col h-full bg-black relative animate-fade-in">
             {/* Header */}
-            <div className="absolute top-0 left-0 w-full p-4 flex justify-between items-start z-50 pointer-events-none" style={{ paddingTop: 'max(1rem, var(--safe-top))' }}>
-                <button onClick={() => setView('grid')} className="text-white bg-black/40 backdrop-blur-md p-2 rounded-full pointer-events-auto active:scale-95 transition-transform hover:bg-black/60 border border-white/10">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-6 h-6"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" /></svg>
-                </button>
+            <div className="absolute top-0 left-0 w-full p-4 flex justify-between items-start z-50 pointer-events-none" data-statusbar-tone="light" style={{ paddingTop: 'max(1rem, var(--chrome-top))' }}>
+                <BackButton onClick={() => setView('grid')} variant="solid" className="pointer-events-auto" />
                 <div className="flex items-center gap-2 pointer-events-auto">
                     <button onClick={() => void handleToggleImageFavorite()} className={`text-white backdrop-blur-md p-2 rounded-full active:scale-95 transition-transform border border-white/10 ${imageFavorited ? 'bg-amber-500/80' : 'bg-black/40 hover:bg-black/60'}`} aria-label={imageFavorited ? '取消收藏图片' : '收藏图片'}>
                         <Star size={20} weight={imageFavorited ? 'fill' : 'regular'} />
@@ -581,7 +584,7 @@ CRITICAL: Stay in character. If there's conversation context, your comment shoul
 
             {/* Date badge */}
             {selectedImage.savedDate && (
-                <div className="absolute left-1/2 -translate-x-1/2 z-50" style={{ top: 'max(4rem, calc(var(--safe-top) + 0.5rem))' }}>
+                <div className="absolute left-1/2 -translate-x-1/2 z-50" style={{ top: 'max(4rem, calc(var(--chrome-top) + 0.5rem))' }}>
                     <span className="text-[10px] text-white/60 bg-black/40 backdrop-blur-sm px-3 py-1 rounded-full font-mono">{selectedImage.savedDate}</span>
                 </div>
             )}
@@ -621,6 +624,7 @@ CRITICAL: Stay in character. If there's conversation context, your comment shoul
                                             title: '重新生成照片点评？',
                                             message: '当前的照片点评将被新的生成内容覆盖。',
                                             variant: 'warning',
+                                            confirmText: '重新生成',
                                             onConfirm: () => {
                                                 setConfirmDialog(null);
                                                 void handleReview();
@@ -681,19 +685,13 @@ CRITICAL: Stay in character. If there's conversation context, your comment shoul
 
     return (
         <div className="h-full w-full bg-slate-50 flex flex-col font-light relative">
-            <ConfirmDialog isOpen={!!confirmDialog} title={confirmDialog?.title || ''} message={confirmDialog?.message || ''} variant={confirmDialog?.variant} confirmText="确认" onConfirm={confirmDialog?.onConfirm || (() => setConfirmDialog(null))} onCancel={() => setConfirmDialog(null)} />
+            <ConfirmDialog isOpen={!!confirmDialog} title={confirmDialog?.title || ''} message={confirmDialog?.message || ''} variant={confirmDialog?.variant} confirmText={confirmDialog?.confirmText} onConfirm={confirmDialog?.onConfirm || (() => setConfirmDialog(null))} onCancel={() => setConfirmDialog(null)} />
 
             {/* Header */}
             {view !== 'detail' && (
-                <div className="bg-white/80 backdrop-blur-xl border-b border-slate-100/60 shrink-0 z-10 sticky top-0" style={{ paddingTop: 'var(--safe-top)' }}>
+                <div className="bg-white/80 backdrop-blur-xl border-b border-slate-100/60 shrink-0 z-10 sticky top-0" style={{ paddingTop: 'var(--chrome-top)' }}>
                     <div className="h-16 flex items-center px-4">
-                        <button onClick={handleBack} className="p-2 -ml-2 rounded-full hover:bg-black/5 active:scale-90 transition-transform">
-                            {selectMode ? (
-                                <span className="block px-1 text-sm font-medium text-primary">取消</span>
-                            ) : (
-                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6 text-slate-600"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" /></svg>
-                            )}
-                        </button>
+                        <BackButton onClick={handleBack} className="text-slate-600" />
                         <h1 className="text-lg font-semibold text-slate-800 ml-2 tracking-tight">
                             {selectMode && view === 'grid'
                                 ? '选择照片'

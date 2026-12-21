@@ -30,6 +30,7 @@ it('陪伴快照只报固定选项，场景正文与私人预设名称不会外�
 import type { APIConfig, CharacterProfile, CloudBackupConfig, OSTheme, RealtimeConfig } from '../types';
 import {
     amsg2Stage,
+    collectContractAppearance,
     collectAppearance,
     collectCharSettings,
     collectFeatureFlags,
@@ -561,6 +562,11 @@ describe('当前角色设置 · 不泄漏角色内容', () => {
             'c1',
         );
         expect(flags.离开后消息).toBe('有人开');
+        const quiet = collectCharSettings(
+            [poisonedChar({ awayMessage: { enabled: true, delayMinutes: 90, quietHours: { start: 1380, end: 420 } } })],
+            'c1',
+        );
+        expect(quiet.离开后消息).toBe('有人开·带勿扰');
     });
 
     it('世界书限定场景只报有没有，不带条目标题、正文或场景令牌', () => {
@@ -838,6 +844,13 @@ it('original-photo notice preference reports only a fixed enum', () => {
     localStorage.setItem('chat_original_photo_notice_dismissed', '1');
     expect(collectFeatureFlags(poisonedSources()).原图提醒关闭).toBe('是');
     localStorage.removeItem('chat_original_photo_notice_dismissed');
+});
+
+it('时光契约设置只报固定开关，隐藏角色、纪念日与图片编号', () => {
+    const flags = collectContractAppearance({ hue:210,saturation:20,lightness:90,wallpaper:'',darkMode:false,timeContractPinnedCovers:{[POISON.myName]:POISON.url},
+        launcherWidgetInstances:{'widget:calendar':{config:{scope:POISON.myName}},'widget:anniversary':{config:{image:POISON.url,style:'classic'}}} });
+    expect(collectContractAppearance({} as OSTheme,[{name:POISON.myName,lifeRecordEnabled:true} as CharacterProfile]).待办注入).toBe('开');
+    expect(flags).toEqual({待办注入:'关',置顶封面:'开',经典小卡:'开',独立配图:'开',跟随角色月历:'关',固定角色月历:'开'});
 });
 
 it('时光契约主题快照仅接受固定枚举，不上传非法主题值', () => {

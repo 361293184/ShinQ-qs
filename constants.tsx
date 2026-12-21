@@ -40,6 +40,7 @@ import {
   HouseLine,
   Feather,
   ArrowsLeftRight,
+  Leaf,
 } from '@phosphor-icons/react';
 
 // SVG 图标库 - Phosphor Icons
@@ -85,6 +86,7 @@ export const Icons: Record<string, React.FC<{ className?: string }>> = {
   Fanwai: ({ className }) => <Feather className={className} weight="regular" />,
   RealityBridge: ({ className }) => <ArrowsLeftRight className={className} weight="regular" />,
   Weread: ({ className }) => <Books className={className} weight="regular" />,
+  LifeRecord: ({ className }) => <Leaf className={className} weight="regular" />,
 };
 
 export const INSTALLED_APPS: AppConfig[] = [
@@ -102,6 +104,7 @@ export const INSTALLED_APPS: AppConfig[] = [
   // { id: AppID.Browser, name: '浏览器', icon: 'Browser', color: 'blue' }, // Hidden
   { id: AppID.Date, name: '见面', icon: 'Date', color: 'pink' },
   { id: AppID.User, name: '档案', icon: 'User', color: 'blue' },
+  { id: AppID.LifeRecord, name: '生活记录', icon: 'LifeRecord', color: 'emerald' },
   { id: AppID.Bank, name: '存钱罐', icon: 'Bank', color: 'lime' }, // Hidden
   { id: AppID.Journal, name: '交换日记', icon: 'Journal', color: 'amber' },
   // { id: AppID.Handbook, name: '手账', icon: 'Handbook', color: 'fuchsia' }, // Hidden temporarily, pending update

@@ -1,3 +1,4 @@
+import ContractCardMessage from './ContractCardMessage';
 import { renderContent } from './renderChatText';
 import { ChatLocationPin } from './ChatLocationPin';
 import { SullyHelpCard } from './SullyHelpCard';
@@ -660,10 +661,14 @@ const SullyPayMark: React.FC<{ className?: string }> = ({ className }) => (
 
 // ─── 生活记录代记卡（角色 [[LIFE:...]] 落库后插入；用户可确认 / 否决）───
 const LIFE_CARD_STYLE: Record<string, { icon: string; ring: string; bg: string; label: string }> = {
+    diet: { icon: '🥗', ring: '#86efac', bg: 'linear-gradient(135deg,#f0fdf4 0%,#dcfce7 100%)', label: '饮食' },
+    water: { icon: '💧', ring: '#7dd3fc', bg: 'linear-gradient(135deg,#f0f9ff 0%,#e0f2fe 100%)', label: '饮水' },
+    sleep: { icon: '💤', ring: '#a5b4fc', bg: 'linear-gradient(135deg,#eef2ff 0%,#e0e7ff 100%)', label: '睡眠' },
     period: { icon: '🌙', ring: '#fda4af', bg: 'linear-gradient(135deg,#fff1f2 0%,#ffe4e6 100%)', label: '生理期' },
-    med: { icon: '💊', ring: '#7dd3fc', bg: 'linear-gradient(135deg,#f0f9ff 0%,#e0f2fe 100%)', label: '药盒' },
+    med: { icon: '💊', ring: '#5eead4', bg: 'linear-gradient(135deg,#f0fdfa 0%,#ccfbf1 100%)', label: '药盒' },
     expense: { icon: '🧾', ring: '#fcd34d', bg: 'linear-gradient(135deg,#fffbeb 0%,#fef3c7 100%)', label: '记账' },
     exercise: { icon: '🏃', ring: '#6ee7b7', bg: 'linear-gradient(135deg,#ecfdf5 0%,#d1fae5 100%)', label: '锻炼' },
+    custom: { icon: '✦', ring: '#d8b4fe', bg: 'linear-gradient(135deg,#faf5ff 0%,#f3e8ff 100%)', label: '日常' },
 };
 
 const LifeRecordCard: React.FC<{
@@ -781,7 +786,7 @@ const TransferCard: React.FC<{
                         {actor}{accepted ? '已收款' : '退回了转账'}
                     </div>
                     {amount !== undefined && (
-                        <div className="sully-chat-transfer-amount text-[10px] text-slate-400">₩ {amount}</div>
+                        <div className="sully-chat-transfer-amount text-[10px] text-slate-400">¥ {amount}</div>
                     )}
                 </div>
             </div>
@@ -815,7 +820,7 @@ const TransferCard: React.FC<{
                         <div className="sully-chat-transfer-icon p-2 bg-white/20 rounded-full"><SullyPayMark className="w-5 h-5" /></div>
                         <span className="sully-chat-transfer-brand font-medium text-white/90">Sully Pay</span>
                     </div>
-                    <div className="sully-chat-transfer-amount text-2xl font-bold tracking-tight mb-1">₩ {amount}</div>
+                    <div className="sully-chat-transfer-amount text-2xl font-bold tracking-tight mb-1">¥ {amount}</div>
                     {note ? (
                         <div className="sully-chat-transfer-note text-[11px] text-white/80 truncate mb-0.5">{note}</div>
                     ) : null}
@@ -829,7 +834,7 @@ const TransferCard: React.FC<{
             )}
 
             {open && (
-                <div className="sully-chat-transfer-overlay fixed inset-0 z-[100] bg-black/40 backdrop-blur-sm flex items-center justify-center p-6 animate-fade-in" onClick={(e) => { e.stopPropagation(); setOpen(false); }}>
+                <div className="sully-chat-transfer-overlay fixed inset-0 z-[100] bg-black/40 flex items-center justify-center p-6 animate-fade-in" onClick={(e) => { e.stopPropagation(); setOpen(false); }}>
                     <div
                         className="sully-chat-transfer-dialog w-full max-w-[320px] bg-white text-slate-800 rounded-3xl overflow-hidden shadow-2xl"
                         role="dialog" aria-modal="true" aria-label="转账详情"
@@ -843,7 +848,7 @@ const TransferCard: React.FC<{
                                 <span className="text-sm font-medium text-white/90">Sully Pay 转账</span>
                             </div>
                             <div className="text-[11px] text-white/70 mb-1">{isUser ? `你向${charName}转账` : `${charName}向你转账`}</div>
-                            <div className="sully-chat-transfer-detail-amount text-4xl font-bold tracking-tight">₩ {amount}</div>
+                            <div className="sully-chat-transfer-detail-amount text-4xl font-bold tracking-tight">¥ {amount}</div>
                         </div>
 
                         {/* 详情区 */}
@@ -1268,6 +1273,8 @@ interface MessageItemProps {
     timestampPosition?: OSTheme['chatTimestampPosition'];
     avatarPlacement?: OSTheme['chatAvatarPlacement'];
     startsTimeSegment?: boolean;
+    /** 当天（设备本地日期）第一条对话：气泡下方 / 头像下方两种时间位置在它上面画一条日期分隔，和群聊一致。 */
+    startsDay?: boolean;
     timestampNow?: Date;
     /** Only the user turn being handed to the Worker receives this prop. */
     sendPhase?: ChatSendPhase;
@@ -1344,6 +1351,7 @@ const MessageItem = React.memo(({
     timestampPosition = 'below',
     avatarPlacement = 'beside',
     startsTimeSegment = false,
+    startsDay = false,
     timestampNow,
     sendPhase,
     toolTrace,
@@ -1545,7 +1553,7 @@ const MessageItem = React.memo(({
                 {formatChatTimeDivider(m.timestamp, timestampNow)}
             </span>
         </div>
-    ) : showAvatarTime && startsTimeSegment ? <ChatDayDivider timestamp={m.timestamp} now={timestampNow} /> : null;
+    ) : startsDay && timestampPosition !== 'top_center' && showTimestamp !== 'never' ? <ChatDayDivider timestamp={m.timestamp} now={timestampNow} visibleByDefault hover={showTimestamp === 'hover'} /> : null;
 
     // Render Avatar with potential decoration/frame
     // Removed mb-5 from here, handled via absolute positioning in parent
@@ -3648,6 +3656,8 @@ const MessageItem = React.memo(({
         return <TransferCard m={m} isUser={isUser} charName={charName} commonLayout={commonLayout} selectionMode={selectionMode} onResolveTransfer={onResolveTransfer} initiallyOpen={previewTransferOpen} />;
     }
 
+    if (m.type === 'contract_card') return commonLayout(<ContractCardMessage message={m} selecting={selectionMode} />);
+
     if (m.type === 'life_card') {
         return <LifeRecordCard m={m} charName={charName} commonLayout={commonLayout} selectionMode={selectionMode} onResolveLifeRecord={onResolveLifeRecord} />;
     }
@@ -4507,6 +4517,7 @@ const MessageItem = React.memo(({
            prev.avatarPlacement === next.avatarPlacement &&
            prev.timestampPosition === next.timestampPosition &&
            prev.startsTimeSegment === next.startsTimeSegment &&
+           prev.startsDay === next.startsDay &&
            prev.timestampNow?.getTime() === next.timestampNow?.getTime() &&
            prev.sendPhase === next.sendPhase &&
            prev.toolTrace === next.toolTrace &&
