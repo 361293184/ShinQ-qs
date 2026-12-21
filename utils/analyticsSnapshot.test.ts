@@ -221,6 +221,8 @@ describe('当前功能启用 · 不泄漏配置内容', () => {
         }));
         expect(flags.云端备份服务商).toBe('custom');
         expect(flags.语音合成).toBe('custom');
+        expect(flags.同行短接话).toBe('关');
+        expect(flags.同行插话打断).toBe('开');
     });
 
     it('ElevenLabs 是受支持的语音服务商枚举', () => {
@@ -230,10 +232,19 @@ describe('当前功能启用 · 不泄漏配置内容', () => {
                 apiKey: '',
                 model: '',
                 ttsProvider: 'elevenlabs',
+                companionQuickReply: true,
+                companionBargeIn: false,
+                sttProvider: 'doubao',
+                companionStt: { provider: 'doubao', apiKey: POISON.key, resourceId: 'volc.seedasr.sauc.duration' },
                 elevenLabsApiKey: POISON.key,
             } as APIConfig,
         }));
         expect(flags.语音合成).toBe('elevenlabs');
+        expect(flags.同行短接话).toBe('开');
+        expect(flags.同行插话打断).toBe('关');
+        const input = collectSARFeatureFlags({ sttProvider: 'doubao', companionStt: { provider: 'doubao', apiKey: POISON.key, resourceId: 'volc.seedasr.sauc.duration' } });
+        expect(input.豆包连续听).toBe('开'); expect(input.豆包电话听写).toBe('开');
+        expectNoLeak(input);
     });
 });
 
@@ -483,6 +494,15 @@ describe('当前角色设置 · 桌面陪伴与通话形象', () => {
 
     const plainChar = (id: string) => ({ id, name: POISON.myName } as unknown as CharacterProfile);
 
+    it('通话构图只报是否改过，不发送角度、坐标或角色信息', () => {
+        const char = plainChar('a');
+        expect(collectAppearance({} as OSTheme, char).通话角色构图).toBe('默认');
+        char.companionAvatar = { version: 1, source: 'date', callPlacements: { companion: { scale: 1, x: 43.789, y: 0, angle: 22.456 } } };
+        const snapshot = collectAppearance({} as OSTheme, char);
+        expect(snapshot.通话角色构图).toBe('调过');
+        expect(JSON.stringify(snapshot)).not.toMatch(/43\.789|22\.456/);
+    });
+
     it('内置 Sully 不算「自己导入」——它是开箱就绑着的，数进去人人至少 1', () => {
         const flags = collectCharSettings([builtinSullyChar(), plainChar('b')], 'sully');
         expect(flags.自己导入形象的角色数).toBe('0');
@@ -624,11 +644,11 @@ describe('快照事件的属性宽度', () => {
     });
 
     it('SAR 发布功能保持小快照', () => {
-        expect(Object.keys(collectSARFeatureFlags()).length).toBeLessThanOrEqual(10);
+        expect(Object.keys(collectSARFeatureFlags()).length).toBeLessThanOrEqual(12);
     });
 
     it('当前功能启用', () => {
-        expect(Object.keys(collectFeatureFlags(poisonedSources())).length).toBeLessThanOrEqual(35);
+        expect(Object.keys(collectFeatureFlags(poisonedSources())).length).toBeLessThanOrEqual(36);
     });
 });
 

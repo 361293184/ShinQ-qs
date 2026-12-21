@@ -1,3 +1,7 @@
+import { VOICE_LANGUAGE_OPTIONS } from './voiceLanguage';
+import { normalizePlacement } from './callRolePlacement';
+import { resolveTtsProvider } from './ttsProvider';
+import { getSttProviderLabel, resolveSttProvider } from './speechToText';
 import type { useOS } from '../context/OSContext';
 import type { CharacterProfile } from '../types';
 import { getThinkingChainSettings } from './thinkingChainPrompt';
@@ -8,6 +12,7 @@ import { llmApiType } from './llmEndpoint';
 import { resolveMemoryPalaceWaterline } from './memoryPalace/waterline';
 import { ActiveMsgStore } from './activeMsgStore';
 import { isAmsg2GloballyEnabled } from './amsgGlobalGate';
+import { domesticMiniMaxVideoKey, isCompanionArkPlan, resolveCompanionVideoApi, selectedCompanionVideoConfig } from './companion/videoProviders';
 
 type SettingsSource = Pick<ReturnType<typeof useOS>, 'apiConfig' | 'memoryPalaceConfig' | 'realtimeConfig' | 'theme' | 'isDataLoaded'> & Partial<Pick<ReturnType<typeof useOS>, 'remoteVectorConfig' | 'userProfile'>>;
 type Endpoint = { baseUrl: string; apiKey: string; model: string };
@@ -27,6 +32,7 @@ export async function readHelpDeskSettings(os: SettingsSource, char?: CharacterP
     const input = loadChatInputPreferences();
     const globalPush = await ActiveMsgStore.getGlobalConfig().catch(() => null);
     const chatApi = resolveDialogueApi(apiConfig, char);
+    const videoApi = resolveCompanionVideoApi(apiConfig.companionVideoApi, domesticMiniMaxVideoKey(apiConfig)) ?? selectedCompanionVideoConfig(apiConfig.companionVideoApi);
     const thinking = char && getThinkingChainSettings(char, os.userProfile);
     const mode = char && resolveContextRangeMode(char);
     let translated: boolean | null = null;
@@ -36,6 +42,16 @@ export async function readHelpDeskSettings(os: SettingsSource, char?: CharacterP
     }
     return {
         主对话: { ...endpointFields(apiConfig), 接口: llmApiType(apiConfig), 流式: !!apiConfig.stream, 输出上限: dialogueMaxTokens(apiConfig) },
+        角色语音引擎: { fishaudio: '鱼声 Fish Audio', minimax: 'MiniMax', elevenlabs: 'ElevenLabs' }[resolveTtsProvider(apiConfig)],
+        电话听写: getSttProviderLabel(resolveSttProvider(apiConfig)),
+        同行: {
+            短接话: apiConfig.companionQuickReply === true,
+            插话打断: apiConfig.companionBargeIn !== false,
+            语音识别: apiConfig.companionStt?.provider === 'doubao' ? '豆包' : '浏览器',
+            语音密钥已填: !!apiConfig.companionStt?.apiKey?.trim(),
+            视频配置: videoApi ? endpointFields(videoApi) : '未配置',
+            视频计费入口: isCompanionArkPlan(videoApi?.baseUrl || '') ? '已购 Agent Plan' : '普通或自定义 API',
+        },
         私聊与群聊输入: { 自动回复: input.autoReply, 发送键代替生成: input.sendButtonGenerates, 回车发送: input.enterToSend, 表情联想: input.emojiSuggestions },
         共用心象提示词模式: os.userProfile?.thinkingChainPrompt?.mode === 'replace' ? '替换默认提示词' : '追加',
         全局记忆服务: {
@@ -55,6 +71,8 @@ export async function readHelpDeskSettings(os: SettingsSource, char?: CharacterP
             原文范围: mode === 'adaptive' ? '自适应' : '手动', 手动条数: mode === 'manual' ? clampManualContextLimit(char.contextLimit) : undefined,
             整理节奏: resolveMemoryPalaceWaterline(char.memoryPalaceWaterline), 小眼睛开启月份数: char.activeMemoryMonths?.length ?? 0,
             允许按月查阅: char.monthlyRecallEnabled !== false, 挂载世界书数: char.mountedWorldbooks?.length ?? 0,
+            通话翻译: char.callVoiceLang ? VOICE_LANGUAGE_OPTIONS.find(item => item.value === char.callVoiceLang)?.label || '自定义' : '关闭',
+            角色构图: { 同行: normalizePlacement(char.companionAvatar?.callPlacements?.companion), 视频通话: normalizePlacement(char.companionAvatar?.callPlacements?.video) },
             私聊表情看图: !!char.stickerVision, 心象显示: !!char.showThinkingChain, 双语: translated ?? '未能读取', HTML卡片: !!char.htmlModeEnabled,
             心象提示词范围: thinking?.scope === 'character' ? '仅当前角色' : '所有角色（共用）',
             心象提示词模式: thinking?.mode === 'replace' ? '替换默认提示词' : '追加',

@@ -1,3 +1,4 @@
+import { hasCustomPlacement } from './callRolePlacement';
 import { getThinkingChainSettings } from './thinkingChainPrompt';
 import { loadChatInputPreferences } from './chatInputPreferences';
 import { readSARClubState, sarRoomView } from './vrWorld/sarClub';
@@ -133,6 +134,8 @@ export function collectAppearance(
         发送键样式: theme.chatSendButtonStyle ?? 'circle',
         卡片对齐: theme.chatModuleAlign ?? 'center',
         // ── 头像与表情 ──
+        通话角色构图: hasCustomPlacement(activeChar?.companionAvatar?.callPlacements?.video)
+            || hasCustomPlacement(activeChar?.companionAvatar?.callPlacements?.companion) ? '调过' : '默认',
         头像形状: theme.chatAvatarShape ?? 'circle',
         头像尺寸: theme.chatAvatarSize ?? 'medium',
         头像显示: theme.chatAvatarVisibility ?? 'both',
@@ -419,11 +422,13 @@ function collectSARDialogueCounts(): Record<string, string> {
 }
 
 /** SAR 发布功能单独参与冷启动轮转，不加宽原有功能快照。 */
-export function collectSARFeatureFlags(): Record<string, string> {
+export function collectSARFeatureFlags(api?: Partial<APIConfig>): Record<string, string> {
     const input = loadChatInputPreferences();
     const sar = readSARClubState();
     return {
         // ── SAR / 输入习惯 / 周年赠礼：只上报固定状态 ──
+        豆包连续听: onOff(api?.companionStt?.provider === 'doubao'),
+        豆包电话听写: onOff(api?.sttProvider === 'doubao'),
         发送键生成: onOff(input.sendButtonGenerates),
         回车发送: onOff(input.enterToSend),
         自动回复: onOff(input.autoReply),
@@ -545,6 +550,8 @@ export function collectFeatureFlags(src: FeatureSources): Record<string, string>
         语音合成: src.apiConfig.apiKey || src.apiConfig.minimaxApiKey || src.apiConfig.fishAudioApiKey || src.apiConfig.elevenLabsApiKey
             ? enumOrCustom(src.apiConfig.ttsProvider, TTS_PROVIDERS, 'minimax')
             : '没配',
+        同行短接话: onOff(src.apiConfig.companionQuickReply === true),
+        同行插话打断: onOff(src.apiConfig.companionBargeIn !== false),
         API线路预设数: bucketFewCount(src.apiPresetCount),
         自习室独立线路: hasLocalJsonConfig('study_api_config') ? '配了' : '没配',
         彼方独立线路: src.vrIndependentApi ? '配了' : '没配',

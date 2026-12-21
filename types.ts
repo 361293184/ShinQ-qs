@@ -29,6 +29,7 @@ export enum AppID {
   XhsFreeRoam = 'xhs_free_roam', // Character autonomous XHS activity
   Songwriting = 'songwriting', // Songwriting / Lyric creation app
   Call = 'call', // 语音电话测试（MiniMax TTS）
+  Companion = 'companion', // 同行：独立的持续看听 demo
   VoiceDesigner = 'voice_designer', // 捏声音 — MiniMax 音色设计器
   Guidebook = 'guidebook', // 攻略本 — 角色攻略用户小游戏
   LifeSim = 'lifesim', // 模拟人生 — 与角色共同经营的小世界
@@ -324,7 +325,25 @@ export type MinimaxRegion = 'domestic' | 'overseas';
 export type TtsProvider = 'minimax' | 'fishaudio' | 'elevenlabs';
 
 // 语音转文字（STT）服务商。电话麦克风收音可选任意已配置 Key 的平台（与 TTS 独立），或浏览器自带免费识别。
-export type SttProvider = 'minimax' | 'fishaudio' | 'elevenlabs' | 'browser';
+export type SttProvider = 'minimax' | 'fishaudio' | 'elevenlabs' | 'doubao' | 'browser';
+
+/** 同行专用：本地完整 MP4 Base64 直传，与识图/对话配置分开。 */
+export interface CompanionVideoApiConfig {
+  /** Use the shared domestic MiniMax route while keeping these previous video settings available. */
+  preferSharedMiniMax?: true;
+  /** Omitted on older configurations: retain the generic Base64 video protocol. */
+  provider?: 'doubao' | 'minimax' | 'zhipu' | 'custom';
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+export interface CompanionSttConfig {
+  provider: 'browser' | 'doubao';
+  /** Speech console API Key; not the Ark chat/video credential. */
+  apiKey: string;
+  resourceId: 'volc.seedasr.sauc.duration' | 'volc.seedasr.sauc.concurrent';
+}
 
 export interface VisionApiConfig {
   /** 开启后，聊天图片先由独立视觉模型转成文字，再交给主对话模型。 */
@@ -360,6 +379,12 @@ export interface APIConfig {
   visionApi?: VisionApiConfig;
   // 可选视频理解：与识图同一家也能是不同家，切主 API 预设不会带走它。
   videoApi?: VideoApiConfig;
+  companionVideoApi?: CompanionVideoApiConfig;
+  companionStt?: CompanionSttConfig;
+  /** When enabled, generate a short acknowledgement alongside full-context preparation. */
+  companionQuickReply?: boolean;
+  /** Interrupt the current companion reply on new input. Older configurations default to true. */
+  companionBargeIn?: boolean;
   /** 心象手动翻译专用；全局共用，未配置时不自动调用对话 API。 */
   thinkingTranslationApi?: DialogueApiConfig;
   minimaxApiKey?: string;
@@ -815,12 +840,21 @@ export interface SkinSet {
   sprites: Record<string, string>; // emotion -> image URL or base64
 }
 
+export interface CallRolePlacement {
+  /** Translation in percent of the camera stage, scale multiplier, clockwise degrees. */
+  x: number;
+  y: number;
+  scale: number;
+  angle: number;
+}
+
 export interface CompanionAvatarConfig {
   version: 1;
   /** Shared desktop/video visual source: model uses VRM/Live2D; upload/date use a flat portrait. */
   source: 'model' | 'upload' | 'date';
   /** Desktop composition is independent for uploaded images and date portraits. */
   portraitConfigs?: Partial<Record<'upload' | 'date', SpriteConfig>>;
+  callPlacements?: Partial<Record<'companion' | 'video', CallRolePlacement>>;
   /** Original PNG / GIF stored in blob_assets. Kept while switching sources. */
   imageRef?: string;
   fileName?: string;

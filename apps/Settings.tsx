@@ -46,6 +46,9 @@ import { getWereadConfig, saveWereadConfig, isPlausibleWereadCookie } from '../u
 import { verifyWereadCookie } from '../utils/weread/wereadApi';
 import { VOICE_ACTING_GUIDE } from '../utils/minimaxTts';
 import { FISH_VOICE_ACTING_GUIDE } from '../utils/fishAudioTts';
+import { DoubaoSpeechSettings, useDoubaoSpeechDraft } from '../components/settings/DoubaoSpeechSettings';
+import { CompanionVideoSettings } from '../components/companion/CompanionVideoSettings';
+import { FishVoiceTest } from '../components/companion/FishVoiceTest';
 import {
     DEFAULT_ELEVENLABS_MODEL,
     ELEVENLABS_MODEL_OPTIONS,
@@ -86,6 +89,7 @@ import { configFromPreset, findActivePresetId, presetDiffersFromConfig, type Pre
 import type { APIConfig, TtsProvider, SttProvider } from '../types';
 import {
     STT_PROVIDER_OPTIONS,
+    sttProviderSelection,
     isSttProviderConfigured,
     resolveSttProvider,
     getSttProviderLabel,
@@ -198,11 +202,26 @@ const SettingsSection: React.FC<{
     const [open, setOpen] = useState(() => title === 'API 配置' && guideStep === 0);
     const sectionRef = useRef<HTMLElement>(null);
     const [focusRequest, setFocusRequest] = useState(0);
-    useSettingsFocus(title === 'API 配置' ? 'api' : title === '备份与恢复 (ZIP)' ? 'backup' : undefined, () => {
+    useSettingsFocus(title === 'API 配置' ? 'api' : title === '识图 API' ? 'vision' : title === '备份与恢复 (ZIP)' ? 'backup' : undefined, () => {
         setOpen(true); setFocusRequest(value => value + 1);
     });
+    const detailSelector = useRef('');
+    const focusDetail = (selector: string) => {
+        detailSelector.current = selector;
+        setOpen(true); setFocusRequest(value => value + 1);
+    };
+    useSettingsFocus(title === '其他 API' ? 'voice' : undefined, () => focusDetail('[data-role-voice]'));
+    useSettingsFocus(title === '其他 API' ? 'stt' : undefined, () => focusDetail('[data-doubao-stt]'));
+    useSettingsFocus(title === '其他 API' ? 'video' : undefined, () => focusDetail('[data-companion-video]'));
     useEffect(() => {
         if (!focusRequest) return;
+        if (detailSelector.current) {
+            const detail = sectionRef.current?.querySelector<HTMLElement>(detailSelector.current);
+            detailSelector.current = '';
+            if (detail instanceof HTMLDetailsElement) detail.open = true;
+            detail?.scrollIntoView({ block: 'start' });
+            return;
+        }
         const restore = sectionRef.current?.querySelector<HTMLButtonElement>('[data-amsg-backup-restore]');
         if (restore) { restore.scrollIntoView({ block: 'center' }); restore.focus({ preventScroll: true }); }
         else sectionRef.current?.scrollIntoView({ block: 'start' });
@@ -660,6 +679,7 @@ const Settings: React.FC = () => {
       ? apiConfig.ttsProvider
       : 'minimax'
   );
+  const doubaoSpeech = useDoubaoSpeechDraft(apiConfig.companionStt);
   const [localSttProvider, setLocalSttProvider] = useState<SttProvider | undefined>(apiConfig.sttProvider);
   const [localFishKey, setLocalFishKey] = useState(apiConfig.fishAudioApiKey || '');
   const [localFishModel, setLocalFishModel] = useState(apiConfig.fishAudioModel || 's2.1-pro');
@@ -1803,7 +1823,8 @@ const Settings: React.FC = () => {
       minimaxRegion: localMiniMaxRegion,
       aceStepApiKey: localAceStepKey,
       ttsProvider: localTtsProvider,
-      sttProvider: localSttProvider,
+      sttProvider: doubaoSpeech.edited && !doubaoSpeech.configDraft.apiKey && localSttProvider === 'doubao' ? 'browser' : localSttProvider,
+      ...(doubaoSpeech.edited ? { companionStt: doubaoSpeech.configDraft } : {}),
       fishAudioApiKey: localFishKey,
       fishAudioModel: localFishModel,
       elevenLabsApiKey: localElevenLabsKey,
@@ -1821,12 +1842,6 @@ const Settings: React.FC = () => {
       ...overrides,
   });
 
-  const handleSaveOtherApis = () => {
-    updateApiConfig(buildOtherApiConfig());
-    setOtherStatusMsg('已保存');
-    setTimeout(() => setOtherStatusMsg(''), 2000);
-  };
-
   const draftSttLookupConfig: Partial<APIConfig> = {
       ...apiConfig,
       baseUrl: localUrl,
@@ -1835,7 +1850,8 @@ const Settings: React.FC = () => {
       fishAudioApiKey: localFishKey,
       elevenLabsApiKey: localElevenLabsKey,
       ttsProvider: localTtsProvider,
-      sttProvider: localSttProvider,
+      sttProvider: doubaoSpeech.edited && !doubaoSpeech.configDraft.apiKey && localSttProvider === 'doubao' ? 'browser' : localSttProvider,
+      ...(doubaoSpeech.edited ? { companionStt: doubaoSpeech.configDraft } : {}),
   };
 
   // 保存生图 API 设置
@@ -2027,6 +2043,13 @@ const Settings: React.FC = () => {
     }
   };
 
+  const handleSaveOtherApis = () => {
+    updateApiConfig(buildOtherApiConfig());
+    doubaoSpeech.reset();
+    setOtherStatusMsg('已保存');
+    setTimeout(() => setOtherStatusMsg(''), 2000);
+  };
+
   // 选「谁来做语音生成」立即落库——不需要再点下面的保存。
   // 连同当前「其他 API」草稿一起提交（与保存按钮同一份 payload）：一是即时生效，
   // 二是避免 [apiConfig] 同步 effect 把刚填、还没保存的 Key 草稿冲掉。
@@ -2056,7 +2079,7 @@ const Settings: React.FC = () => {
       return;
     }
     setLocalSttProvider(provider);
-    updateApiConfig(buildOtherApiConfig({ sttProvider: provider }));
+    updateApiConfig(buildOtherApiConfig(sttProviderSelection(provider, draftSttLookupConfig)));
     addToast(`语音转文字已切到 ${getSttProviderLabel(provider)}`, 'success');
   };
 
@@ -4147,9 +4170,13 @@ const Settings: React.FC = () => {
                 语音 / 写歌等非 LLM 类 API。这些设置 <span className="font-semibold text-slate-500">不会随预设切换</span>，通常只配置一次。
             </p>
 
+            <details data-companion-video className="mb-5 rounded-xl border border-slate-200 p-3">
+                <summary className="cursor-pointer text-sm font-semibold text-slate-700">视频理解</summary>
+                <CompanionVideoSettings api={apiConfig} saveVideoApi={config => updateApiConfig({ companionVideoApi: config })}/>
+            </details>
             <div className="space-y-4">
-                <p className="text-[11px] text-slate-400 -mt-1 pl-1 leading-relaxed">
-                    🎙️ 语音生成支持 <span className="font-semibold text-slate-500">MiniMax</span> 和 <span className="font-semibold text-slate-500">鱼声 Fish</span> 两家——下面两边都可以填，最后在底部「当前语音引擎」里二选一。
+                <p data-role-voice className="text-[11px] text-slate-400 -mt-1 pl-1 leading-relaxed">
+                    🎙️ 语音生成支持 <span className="font-semibold text-slate-500">MiniMax</span>、<span className="font-semibold text-slate-500">鱼声 Fish</span> 和 <span className="font-semibold text-slate-500">ElevenLabs</span>。三家的配置都会保留，最后在底部选择当前引擎。
                 </p>
 
                 <div className="group">
@@ -4211,6 +4238,7 @@ const Settings: React.FC = () => {
                             ? '免费版：和 s2.1-pro 同一个模型、$0，但首字延迟和并发稳定性不作保证，适合自用测试。选了立即生效。'
                             : '切换立即生效。角色也可在「角色 → 语音」单独覆盖模型（留空则用这里的全局默认）。'}
                     </p>
+                    <FishVoiceTest api={{ ...apiConfig, fishAudioApiKey: localFishKey, fishAudioModel: localFishModel }} characters={characters}/>
                 </div>
 
                 {/* ElevenLabs —— Voice ID 在角色页配置，这里保存账号、全局模型和通用声音参数。 */}
@@ -4314,12 +4342,20 @@ const Settings: React.FC = () => {
                     </div>
                 </div>
 
-                {/* 通话语音转文字（你开口说话 → 转文字）四选一 —— 可与角色发声平台自由搭配，填了 Key 才能选对应平台 */}
+                {/* 通话语音转文字（你开口说话 → 转文字） —— 可与角色发声平台自由搭配，填了 Key 才能选对应平台 */}
                 <div className="group rounded-2xl border border-slate-200/70 bg-slate-50/60 p-3">
-                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-0.5 block">语音转文字 · 通话麦克风（四选一）</label>
+                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-0.5 block">语音转文字 · 通话麦克风</label>
                     <p className="text-[11px] text-slate-400 mb-2.5">
-                        电话里点麦克风说话走哪条路转成文字。可与上方角色发声平台分开搭配（比如语音用 MiniMax、识别用 ElevenLabs 或鱼声）；填好对应官方 Key 后即可切换。
+                        电话听写可选下方任一平台。选择豆包或浏览器时，同行连续听也跟随切换。选择录音转写平台时，同行保留上次的连续听方式。
                     </p>
+                    <div data-doubao-stt className="mb-3">
+                        <DoubaoSpeechSettings form={doubaoSpeech} save={config => {
+                            const provider = config.apiKey ? 'doubao' : localSttProvider === 'doubao' ? 'browser' : localSttProvider;
+                            setLocalSttProvider(provider);
+                            updateApiConfig(buildOtherApiConfig({ companionStt: config, sttProvider: provider }));
+                            addToast(config.apiKey ? '已保存，电话和同行均使用豆包识别' : '已移除豆包语音 Key', 'success');
+                        }}/>
+                    </div>
                     <div className="space-y-2">
                         {STT_PROVIDER_OPTIONS.map((opt) => {
                             const configured = isSttProviderConfigured(opt.id, draftSttLookupConfig);
