@@ -1,14 +1,15 @@
 {
   "schemaVersion": 1,
-  "versionCode": 30542,
-  "versionName": "3.5.42",
-  "apkUrl": "https://github.com/qegj567-cloud/SullyOS/releases/download/android-v3.5.42/SullyOS-Android-v3.5.42.apk",
-  "sha256": "3ffbd4184127bc35bd011c939213dcd3c0ff42162e2b0caa4432a24288e417b0",
-  "sizeBytes": 118983791,
-  "publishedAt": "2026-12-17T15:35:37Z",
+  "versionCode": 30546,
+  "versionName": "3.5.46",
+  "apkUrl": "https://github.com/qegj567-cloud/SullyOS/releases/download/android-v3.5.46/SullyOS-Android-v3.5.46.apk",
+  "sha256": "b2c6c299c409ff3e3c8af756570c7f0f788217fdffda5b9f85299a67524f0e5c",
+  "sizeBytes": 119847906,
+  "publishedAt": "2026-12-19T19:02:02Z",
   "releaseNotes": [
-    "改善安卓自定义 App 的 ZIP 导入兼容性。部分文件管理器里选不到的 ZIP 现在可以选择，支持安装声明了写入权限和用途的应用。",
-    "随行桌宠支持捏自己的形象，和角色桌宠一起旅行。优化拖动、探头和造型室预览，更新发型、服装和头饰。",
-    "特殊桌面主题可横滑到组件页，长按图标可以替换常用应用。修复部分用户打开表情面板时报错的问题，改善大数据量备份的读取。"
+    "造型室新增「添加素材」。可下载当前素体模板，按部位导入单张图片，也能一次添加整套发型或衣服。整套和单件都可试穿。",
+    "点「分享素材包」可发送单个 JSON 文件。收到文件后，点「导入素材包」即可使用。调整了内置款式和青竹羽织配色。",
+    "修复部分设备上聊天和白框预览里的麦克风图标过大。银晕的麦克风向表情靠近 4px，点击区域不变，单行和多行文字气泡间距统一。",
+    "金丝雀通道的「视频理解」跟随主题配色，API 调用记录较少时列表自动收紧，减少即时对话与后台同步的传输量。"
   ]
 }

@@ -1,4 +1,5 @@
 import {usePetLooks} from '../utils/desktopPet/usePetLooks';
+import {hasActivePets,isPetReleased} from '../utils/desktopPet/petRecord';
 import {BUILTIN_SULLY_ID} from '../utils/sullyIdentity';
 import {isSelfPet,withSelfPet} from '../utils/desktopPet/self';
 import {rememberLetter} from '../utils/desktopPet/travelLetter';
@@ -10,8 +11,8 @@ import {cardKey,type Card} from '../utils/desktopPet/raising';
 import {LANDMARKS} from '../utils/desktopPet/islands';
 import '../components/desktopPet/petRaising.css';
 import {TideArt, TideIcon, TideName, TideRelease, TideSheet, TideSlot, TideWave} from '../components/desktopPet/PetTide';
-import PetBackdropEditor from '../components/desktopPet/PetBackdropEditor';
 import {localReaction} from '../utils/desktopPet/localReactions';
+import {createPortal} from 'react-dom';
 import React, {lazy,Suspense,useEffect, useRef, useState} from 'react';
 import {
     ArrowLeft, CaretLeft, CaretRight, DotsThree, MoonStars, Sparkle, Sun, X,
@@ -31,6 +32,7 @@ import {
     resolvePetTheme,
     PET_SIZE_PX,
     setPetScalePx,
+    setPetReleased,
     setStillPet,stagePet,
     snacks,
     togglePet,
@@ -44,16 +46,21 @@ import PetFigure from '../components/desktopPet/PetFigure';
 import {DangoCoinSvg} from '../components/desktopPet/PetIllustrationSvg';
 import {PetOutfitDrawer} from '../components/desktopPet/PetOutfitDrawer';
 import {PetRosterPickerModal} from '../components/desktopPet/PetRosterPickerModal';
-import {PetSettings} from '../components/desktopPet/PetSettings';
-import {PetStudio} from '../components/desktopPet/PetStudio';
+import {AndroidPetControl} from '../components/desktopPet/AndroidPetControl';
+import {hasAndroidPet} from '../utils/desktopPet/androidPet';
 import '../components/desktopPet/desktopPet.css';
 import '../components/desktopPet/voiceWorkshop.css';
 import {TideBlank, TideChapter} from '../components/desktopPet/TideChapter';
-import {PetJournal} from '../components/desktopPet/PetJournal';
 import '../components/desktopPet/petTide.css';
 import '../components/desktopPet/tideChapters.css';
 import '../components/desktopPet/tideCare.css';
 
+// Secondary screens can load on first use without holding up the stage.
+const PetStudio=lazy(()=>import('../components/desktopPet/PetStudio').then(m=>({default:m.PetStudio})));
+const PetJournal=lazy(()=>import('../components/desktopPet/PetJournal').then(m=>({default:m.PetJournal})));
+const PetSettings=lazy(()=>import('../components/desktopPet/PetSettings').then(m=>({default:m.PetSettings})));
+const PetCloset=lazy(()=>import('../components/desktopPet/PetCloset'));
+const PetBackdropEditor=lazy(()=>import('../components/desktopPet/PetBackdropEditor'));
 const VoiceWorkshop=lazy(()=>import('../components/desktopPet/VoiceWorkshop'));
 const StickerWorkshop=lazy(()=>import('../components/character/StickerWorkshop'));
 const TravelAlbum=lazy(()=>import('../components/desktopPet/TravelAlbum'));
@@ -193,8 +200,26 @@ export default function DesktopPetApp() {
     </Suspense>;
     const [busy, setBusy] = useState(false);
     const [switchingLook,setSwitchingLook]=useState(false);
-    const [pickerSlot, setPickerSlot] = useState<number | null>(null);
+    const [pickerTarget, setPickerTarget] = useState<{slot:number;id?:string} | null>(null);
+    const active = (state?.active || [])
+        .map(id => characters.find(c => c.id === id))
+        .filter((c): c is CharacterProfile => Boolean(c));
+    const latestRoster=useRef(active);
+    latestRoster.current=active;
+    const changedRoster='阵容已变化，请重新选择伙伴';
+    function removeMissingMembers(s:PetState){
+        s.active=s.active.filter(id=>characters.some(c=>c.id===id));
+    }
+    const staleTarget=!!pickerTarget && active[pickerTarget.slot]?.id!==pickerTarget.id;
+    useEffect(()=>{
+        if(pickerOpen && staleTarget){
+            setPickerOpen(false);
+            os.addToast(changedRoster,'info');
+        }
+    },[pickerOpen,staleTarget,os.addToast]);
     const [outfitOpen, setOutfitOpen] = useState(false);
+    const [closetId,setClosetId]=useState('');
+    useEffect(()=>{if(os.isLocked)setClosetId('');},[os.isLocked]);
     const [stageMenu, setStageMenu] = useState('');
     const [more,setMore]=useState<'menu'|'background'|'stickers'|null>(null);
     const photo=usePetBackdrop(state?.backdropId);
@@ -238,7 +263,7 @@ export default function DesktopPetApp() {
 
     const {requestConfirm, confirmDialog} = useConfirmDialog({portal: true});
 
-    usePetSettlement(state?.enabled && state.active.length ? null : state);
+    usePetSettlement(state && hasActivePets(state) ? null : state);
 
     useAppShortcut(AppID.DesktopPet, intent => {
         closeMore();setStudio('');setWelcome('');setVisiting('');setAllNotes(false);
@@ -262,8 +287,17 @@ export default function DesktopPetApp() {
             .catch(e => os.addToast(e.message, 'error'));
 
     const openStudio = characters.find(c => c.id === studio);
-    if (openStudio) return <>{workshop}<PetStudio tide={state?.tide || 'day'} char={openStudio} close={() => setStudio('')} report={os.addToast}
-        voice={()=>openVoice(openStudio.id)} voiceBusy={!!voiceChar}/></>;
+    if (openStudio) return <>{workshop}
+        <Suspense fallback={<div className="pet-studio" data-pet-private data-tide={state?.tide || 'day'}>
+            <div className="pet-studio-wait">
+                <button type="button" className="pet-studio-back" aria-label="返回" onClick={()=>setStudio('')}><CaretLeft size={23}/></button>
+                正在打开造型室…
+            </div>
+        </div>}>
+            <PetStudio tide={state?.tide || 'day'} char={openStudio} close={() => setStudio('')} report={os.addToast}
+                voice={()=>openVoice(openStudio.id)} voiceBusy={!!voiceChar}/>
+        </Suspense>
+    </>;
 
     if (!state || loadingLook) {
         return (
@@ -284,15 +318,35 @@ export default function DesktopPetApp() {
     const theme = resolvePetTheme(state);
     const scalePx = resolvePetScalePx(state);
 
-    const active = state.active
-        .map(id => characters.find(c => c.id === id))
-        .filter((c): c is CharacterProfile => Boolean(c));
     const primary=primaryPet(active.map(c=>c.id),state.primaryId);
     const cared=active.find(c=>c.id===primary);
     const pet=cared&&state.pets[cared.id];
     const resting=browsing?characters.filter(c=>state.pets[c.id]&&!state.active.includes(c.id)):[];
     const reader=browsing && visiting && characters.find(c=>c.id===visiting&&state.pets[c.id]);
     const char=reader||cared||(browsing?resting[0]:characters[0]);
+    const released=!!char && isPetReleased(state,char.id);
+    async function toggleRelease(){
+        if(!char)return;
+        const id=char.id;
+        const stale=new Error(changedRoster);
+        let changed=false;
+        try{
+            await changePets(s=>{
+                removeMissingMembers(s);
+                if(!active.length && !s.active.length){
+                    togglePet(s,id);
+                    changed=true;
+                }
+                if(!s.active.includes(id))throw stale;
+                // Apply the action shown when pressed, even if another write just finished.
+                changed=setPetReleased(s,id,!released) || changed;
+            });
+            if(changed)petEvent(released?'收回桌宠':'启用');
+        }catch(error){
+            if(error!==stale)petEvent('阵容写入失败');
+            os.addToast(error===stale?changedRoster:'未能保存桌宠显示状态，请重试','error');
+        }
+    }
     const onStage=(c:CharacterProfile)=>stagePet(performer?.chibiStudio?.vectorPet && performer.id===c.id ? performer : c,state);
     const showcaseList=page==='stage'?(active.length?active:char?[char]:[]).map(onStage):[];
     const still=!!char && !!state.stillIds?.includes(char.id);
@@ -362,12 +416,42 @@ export default function DesktopPetApp() {
 
     const openPickerForSlot = (slotIdx: number | null) => {
         closeMore();setStageMenu('');
-        setPickerSlot(slotIdx);
+        setPickerTarget(slotIdx===null?null:{slot:slotIdx,id:active[slotIdx]?.id});
         setPickerOpen(true);
     };
+    async function confirmReplacement(slot:number,member:CharacterProfile){
+        if(!await requestConfirm({
+            title:'替换这位桌宠？',
+            message:`为第 ${slot+1} 位的「${member.name}」挑选替换伙伴。原来的造型和记录都会保留。`,
+            confirmText:'挑选伙伴',variant:'info',
+        }))return;
+        if(latestRoster.current[slot]?.id!==member.id){
+            os.addToast(changedRoster,'info');
+            return;
+        }
+        openPickerForSlot(slot);
+        petEvent('头像换宠');
+    }
+    async function pickForSlot(slot:number,c:CharacterProfile){
+        const stale=new Error(changedRoster);
+        try{
+            await changePets(s=>{
+                removeMissingMembers(s);
+                // Another tab may have changed the occupant since confirmation.
+                if(pickerTarget?.slot!==slot || s.active[slot]!==pickerTarget.id || s.active.includes(c.id))throw stale;
+                replacePetSlot(s,slot,c.id);
+                if(pickerTarget.id || isSelfPet(c.id))s.primaryId=c.id;
+            });
+            if(pickerTarget?.id)clearStageMotion();
+            petEvent('出勤');
+        }catch(error){
+            if(error!==stale)petEvent('阵容写入失败');
+            os.addToast(error===stale?changedRoster:'未能保存出勤阵容，请重试','error');
+        }
+    }
 
     return (
-        <>{workshop}<main className="pet-home" data-pet-theme={theme} data-tide={state.tide || 'day'} data-section={page}>
+        <>{workshop}<main className="pet-home" data-pet-theme={theme} data-tide={state.tide || 'day'} data-section={page} data-statusbar-tone={state.tide==='night'?'light':undefined}>
             <header className="pet-header">
                 <button type="button" onClick={os.closeApp} aria-label="返回桌面"><CaretLeft size={23} weight="bold"/></button>
                 <h1>{(page==='care'||page==='travel'||page==='journal')&&(page==='care'?cared:char)?
@@ -454,6 +538,7 @@ export default function DesktopPetApp() {
                                 <TideName name={isSelfPet(char.id)&&char.name!=='自己'?char.name+' · 自己':char.name} expanded={stageMenu===char.id}
                                     click={()=>setStageMenu(stageMenu===char.id?'':char.id)}/>
                                 {stageMenu===char.id && <div className="pet-tide-tricks" role="group" aria-label="舞台动作试玩">
+                                    <button type="button" onClick={()=>{setStageMenu('');setClosetId(char.id);}}>衣柜</button>
                                     {STAGE_TRICKS.map(trick=><button key={trick.id} type="button"
                                         onClick={()=>triggerStageMotion(char.id,trick.id)}>{isSelfPet(char.id)&&trick.id==='observe'?'张望':trick.label}</button>)}
                                 </div>}
@@ -470,6 +555,8 @@ export default function DesktopPetApp() {
                                     {[0,1,2].map(i=>{
                                         const member=active[i] && stagePet(active[i],state);
                                         return <TideSlot key={i} slot={i} member={member} focused={!!member && member.id===char?.id}
+                                            recalled={!!member && state.recalledIds?.includes(member.id)}
+                                            onReplace={member?()=>void confirmReplacement(i,member):undefined}
                                             onSelect={()=>{
                                                 if(!member){openPickerForSlot(i);return;}
                                                 setStageMenu('');
@@ -477,16 +564,7 @@ export default function DesktopPetApp() {
                                             }}/>;
                                     })}
                                 </div>
-                                <TideRelease enabled={state.enabled} disabled={!char && !state.enabled} toggle={()=>{
-                                    const on=!state.enabled;
-                                    change(s=>{
-                                        s.enabled=on;
-                                        if(on && !active.length && char){
-                                            s.active=s.active.filter(id=>characters.some(c=>c.id===id));
-                                            if(!s.active.length)togglePet(s,char.id);
-                                        }
-                                    },()=>{if(on)petEvent('启用')});
-                                }}/>
+                                <TideRelease enabled={released} disabled={!char} toggle={toggleRelease}/>
                             </div>
                         </section>
                     </>
@@ -592,12 +670,16 @@ export default function DesktopPetApp() {
                     </Suspense>
                 ) : <TideBlank section="travel" canInvite={!!characters.length} onGo={()=>openPickerForSlot(0)}/>)}
                 {page === 'journal' && (
-                    <PetJournal characters={characters} entries={entries} owner={char} filter={journalFilter} readOnly={readOnly&&!allNotes}
-                        onFilter={setAllNotes} onRemove={remove} busy={busy} onTell={tellTask}
-                        cards={state.cards||[]} onCare={()=>navigate('care')}/>
+                    <Suspense fallback={<p>正在翻开手记…</p>}>
+                        <PetJournal characters={characters} entries={entries} owner={char} filter={journalFilter} readOnly={readOnly&&!allNotes}
+                            onFilter={setAllNotes} onRemove={remove} busy={busy} onTell={tellTask}
+                            cards={state.cards||[]} onCare={()=>navigate('care')}/>
+                    </Suspense>
                 )}
 
-                {page === 'settings' && <PetSettings state={state} change={change}/>}
+                {page === 'settings' && <Suspense fallback={<p>正在打开感知设置…</p>}>
+                    <PetSettings state={state} change={change}/>
+                </Suspense>}
             </div>
 
             <nav aria-label="随行桌宠分区">
@@ -629,11 +711,15 @@ export default function DesktopPetApp() {
                     </div>}
             </TideSheet>}
             {more && more!=='stickers' && <TideSheet close={closeMore}>
-                {more==='background' ? <PetBackdropEditor initial={photo} save={savePetBackdrop} close={()=>setMore('menu')}/> : <>
+                {more==='background' ? <Suspense fallback={<p>正在打开背景…</p>}>
+                    <PetBackdropEditor initial={photo} save={savePetBackdrop} close={()=>setMore('menu')}/>
+                </Suspense> : <>
                     <div className="pet-tide-sheet-head">
                         <h2>桌宠与舞台</h2>
                         <button aria-label="关闭更多" type="button" onClick={closeMore}><X size={19}/></button>
                     </div>
+                    {hasAndroidPet() && <AndroidPetControl char={released && char ? onStage(char) : undefined}
+                        members={active} state={state} size={scalePx} loading={!!loadingLook}/>}
                     {char?.chibiStudio?.vectorPet?.project && <>
                         <div className="pet-tide-row">桌宠形象<span><b>{char.name}</b></span></div>
                         <div className="pet-tide-segments" role="group" aria-label="桌宠形象">
@@ -679,12 +765,13 @@ export default function DesktopPetApp() {
                 onClose={() => setPickerOpen(false)}
                 characters={characters}
                 groups={os.characterGroups || []}
-                state={state}
-                targetSlot={pickerSlot}
+                state={active.length===state.active.length?state:{...state,active:active.map(c=>c.id)}}
+                targetSlot={pickerTarget?.slot??null}
                 onToggleChar={c =>
                     change(
                         s => {
-                            s.active = s.active.filter(id => characters.some(ch => ch.id === id));
+                            removeMissingMembers(s);
+                            if(pickerTarget && (c.id!==pickerTarget.id || s.active[pickerTarget.slot]!==c.id))throw Error(changedRoster);
                             togglePet(s, c.id);
                             if (isSelfPet(c.id) && s.active.includes(c.id)) s.primaryId=c.id;
                         },
@@ -693,20 +780,12 @@ export default function DesktopPetApp() {
                         },
                     )
                 }
-                onPickForSlot={(slotIdx, c) =>
-                    change(
-                        s => {
-                            s.active = s.active.filter(id => characters.some(ch => ch.id === id));
-                            replacePetSlot(s, slotIdx, c.id);
-                            if (isSelfPet(c.id)) s.primaryId=c.id;
-                        },
-                        () => {
-                            petEvent('出勤');
-                        },
-                    )
-                }
+                onPickForSlot={pickForSlot}
             />
 
+            {closetId && !os.isLocked && char?.id===closetId && createPortal(<Suspense fallback={null}>
+                <PetCloset key={closetId} char={char} still={still} onClose={()=>setClosetId('')}/>
+            </Suspense>,document.body)}
             <PetOutfitDrawer
                 open={outfitOpen}
                 char={char}
@@ -718,7 +797,7 @@ export default function DesktopPetApp() {
                 onError={msg => os.addToast(msg, 'error')}
             />
 
-            {!busy && !voiceChar && !more && !pickerOpen && !outfitOpen && !stageMenu && (headingOut?.kind==='travel'||returning) &&
+            {!busy && !voiceChar && !more && !pickerOpen && !outfitOpen && !closetId && !stageMenu && (headingOut?.kind==='travel'||returning) &&
                 <PetTripNotice key={headingOut?.kind==='travel'?departure+headingOut.start:cardKey(returning!)}
                     traveler={departure} primary={primary} voyage={headingOut?.kind==='travel'?headingOut:undefined}
                     letter={headingOut?.kind==='travel'?undefined:returning}

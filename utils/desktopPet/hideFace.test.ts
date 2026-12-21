@@ -7,12 +7,14 @@ import {reactions} from './stickerCatalog';
 // falls through to the hand-drawn sheet, which includes entire alternate faces.
 const copies: string[] = [];
 const layers = vi.hoisted((): string[] => []);
+const wardrobe = vi.hoisted(() => ({wearingSleepCap:false}));
 vi.mock('./runtime', () => ({
   loadPetRuntime: async () => ({
     stickerLayers: async (project:{version?:number;eyesOverHair?:boolean;selected?:Record<string,string|null>}) => ({
       eyesOverHair:project.version!==17 && project.eyesOverHair!==false,
       browsOverHair:(project.version ?? 19)>=19 && project.eyesOverHair!==false,
-      sources:{skin:'skin', eyes:'eyes', brows:'brows', faceWear:'faceWear',
+      wearingSleepCap:wardrobe.wearingSleepCap,
+      sources:{skin:'skin', eyes:'eyes', brows:'brows', faceWear:'faceWear', hat:'ownHat',
         ...(project.selected?.earhair!==null && {earhair:'earhair'}),
         ...(project.selected?.fronthair!==null && {fronthair:'fronthair'})},
     }),
@@ -26,6 +28,7 @@ vi.mock('./drawParts', () => ({
 }));
 
 beforeEach(() => {
+  wardrobe.wearingSleepCap=false;
   vi.stubGlobal('Image', class {
     src = '';
     async decode() {this.src = await resolveObjectURL(this.src)!.text();}
@@ -33,21 +36,28 @@ beforeEach(() => {
   vi.stubGlobal('Path2D', class {});
   copies.length = 0;
   vi.stubGlobal('document', {createElement: () => {
-    const canvas = {width:300, height:150};
+    const canvas = {width:300, height:150, parts:[] as string[]};
     const context = {
       ...Object.fromEntries(('translate rotate scale beginPath closePath rect roundRect ellipse arc clip ' +
         'fill stroke moveTo lineTo quadraticCurveTo').split(' ').map(k => [k, () => {}])),
-      canvas, stack:[] as number[], globalAlpha:1, globalCompositeOperation:'source-over',
+      canvas, stack:[] as [number,string][], globalAlpha:1, globalCompositeOperation:'source-over',
       mask:false,
       getTransform: () => ({}),
       setTransform(matrix:unknown) {if (typeof matrix==='object') this.mask=true;},
-      clearRect() {if (this.mask) copies.push('clear');},
-      save() {this.stack.push(this.globalAlpha);},
-      restore() {this.globalAlpha = this.stack.pop()!;},
+      clearRect() {canvas.parts.length=0;if (this.mask) copies.push('clear');},
+      save() {this.stack.push([this.globalAlpha,this.globalCompositeOperation]);},
+      restore() {[this.globalAlpha,this.globalCompositeOperation] = this.stack.pop()!;},
       createLinearGradient: () => ({addColorStop() {}}),
-      drawImage(image:{src?:string}) {
-        if (!image.src) copies.push('opacity:'+this.globalAlpha);
-        else if (this.mask) copies.push(this.globalCompositeOperation+':'+image.src);
+      drawImage(image:{src?:string;parts?:string[]}) {
+        if (!image.src && this.mask) copies.push(this.globalCompositeOperation+':combined');
+        else if (!image.src) {
+          if(this.globalAlpha===1)layers.push(...image.parts!);
+          copies.push('opacity:'+this.globalAlpha);
+        }
+        else if (this.mask) {
+          canvas.parts.push(image.src);
+          copies.push(this.globalCompositeOperation+':'+image.src);
+        }
         else layers.push(image.src);
       },
       set strokeStyle(color: string) {if (color === '#ff8692') layers.push('blush');},
@@ -63,6 +73,21 @@ function trace(draw: Awaited<ReturnType<typeof prepareReactions>>, index: number
   draw(index, scene.start / scene.frames);
   return layers.slice();
 }
+
+it.each([false,true])('戴睡帽时只跳过晚安动作附加的三片帽子，保留自带头饰和其他道具（专属表情 %s）',async sully=>{
+  const signal=new AbortController().signal;
+  const normal=await prepareReactions({},sully,signal);
+  wardrobe.wearingSleepCap=true;
+  const worn=await prepareReactions({},sully,signal);
+  const cap=['67','68','69'];
+  for(const [i,scene] of reactions.entries()){
+    const before=trace(normal,i);
+    if(scene.pose==='reaction-night'){
+      expect(before).toEqual(expect.arrayContaining([...cap,'ownHat','71','72','73']));
+      expect(trace(worn,i)).toEqual(before.filter(key=>!cap.includes(key)));
+    }else expect(trace(worn,i),scene.name).toEqual(before);
+  }
+});
 
 it('隐藏五官覆盖所有动作的原眼、手绘表情、腮红和泪滴，保留面具、手和道具', async () => {
   const signal = new AbortController().signal;
@@ -112,7 +137,7 @@ it('旧表情导出也严格按布尔值隐藏，不被专属眼嘴覆盖', asyn
   }
 });
 
-it('三组表情都由耳发遮住眼睛与手绘表情，刘海和面饰继续盖在耳发上', async () => {
+it('三组表情按五官、耳发、刘海、面饰顺序绘制原始图层', async () => {
   const eyeLayer=/^(eyes|brows|sclera|iris|lid|glint|sl|sr|weep|hugFace|\w+Eyes|reaction-face-\d+|13|34|70|135|155)$/;
   for (const [project,sully] of [[{},false],[{version:17},false],[{version:18},true]] as const) {
     const draw=await prepareReactions(project,sully,new AbortController().signal);
@@ -129,10 +154,11 @@ it('三组表情都由耳发遮住眼睛与手绘表情，刘海和面饰继续�
   }
 });
 
-it('眉眼按当前刘海遮罩合并显示四成，扣除耳发，分别响应隐藏，旧造型仍只透眼', async () => {
-  for (const [project, sully, eyes] of [
+it('眉眼按耳发和刘海的联合遮罩只透一次，分别响应隐藏，旧造型仍只透眼', async () => {
+  for (const [project, sully, eyes, singleMask] of [
     [{}, false, ['brows','eyes']],
-    [{version:18}, false, ['eyes']],
+    [{version:18}, false, ['eyes'], ['destination-out:earhair','destination-in:fronthair']],
+    [{version:18,selected:{fronthair:null}}, false, null],
     [{version:17}, false, null],
     [{eyesOverHair:true}, true, ['brows','iris','lid']],
     [{eyesOverHair:false}, false, null],
@@ -140,17 +166,18 @@ it('眉眼按当前刘海遮罩合并显示四成，扣除耳发，分别响应�
     [{hiddenFeatures:{brows:true}}, false, ['eyes']],
     [{hiddenFeatures:{eyes:true,brows:true}}, true, null],
     [{version:18,hiddenFeatures:{eyes:true}}, false, null],
-    [{selected:{earhair:null}}, false, ['brows','eyes']],
-    [{selected:{fronthair:null}}, false, null],
+    [{selected:{earhair:null}}, false, ['brows','eyes'], ['destination-in:fronthair']],
+    [{selected:{fronthair:null}}, false, ['brows','eyes'], ['destination-in:earhair']],
+    [{selected:{fronthair:null,earhair:null}}, false, null],
   ] as const) {
     const draw = await prepareReactions(project, sully, new AbortController().signal);
     for (const pose of ['reaction-melon','reaction-peek','reaction-tv','reaction-sleepy']) {
       copies.length = 0;
       trace(draw, reactions.findIndex(scene => scene.pose===pose));
+      const clear = pose==='reaction-melon' ? [] : ['clear'];
+      const mask = singleMask ?? [...clear,'source-over:earhair','source-over:fronthair','opacity:1','destination-in:combined'];
       expect(copies, pose).toEqual(eyes && pose!=='reaction-sleepy'
-        ? [...(pose==='reaction-melon' ? [] : ['clear']), ...eyes.map(id=>'source-over:'+id),
-          ...('selected' in project && 'earhair' in project.selected ? [] : ['destination-out:earhair']),
-          'destination-in:fronthair', 'opacity:0.4'] : []);
+        ? [...clear, ...eyes.map(id=>'source-over:'+id), ...mask, 'opacity:0.4'] : []);
     }
   }
 });

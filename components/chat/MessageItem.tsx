@@ -1,5 +1,7 @@
 import ContractCardMessage from './ContractCardMessage';
 import { MessageReplyQuote } from './MessageReplyQuote';
+import { Message, ChatTheme, OfflineConfig, LetterRecord, LetterPaperThemeId, type OSTheme } from '../../types';
+import { HTML_TYPE_LABELS } from '../../utils/fanwai/formatDetector';
 import { renderContent } from './renderChatText';
 import { ChatLocationPin } from './ChatLocationPin';
 import { SullyHelpCard } from './SullyHelpCard';
@@ -11,15 +13,14 @@ import { avatarDecorationImageStyle, isAnniversaryFrame } from '../../utils/anni
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ChatSendProgress from './ChatSendProgress';
 import OutputLimitNote from './OutputLimitNote';
+import CustomAppChatOpenButton from '../customApps/CustomAppChatOpenButton';
+import { isCustomAppMessage } from '../../utils/customApps/chatMessage';
 import { outputLimitTruncatedHint } from '../../utils/outputLimit';
 import ChatAvatarTimestamp, { AVATAR_TIMESTAMP_HEIGHT, ChatDayDivider } from './ChatAvatarTimestamp';
 import GroupTopicDate from './GroupTopicDate';
 import type { ChatSendPhase } from '../../utils/chatSendProgress';
 import { createPortal } from 'react-dom';
-import { Message, ChatTheme, OfflineConfig, LetterRecord, LetterPaperThemeId, type OSTheme } from '../../types';
-import { HTML_TYPE_LABELS } from '../../utils/fanwai/formatDetector';
-// SAR 设施卡：钓鱼卖出回执（上游新增，按需加载）
-const PetChatCard=React.lazy(()=>import("../desktopPet/PetChatCard"));
+import PetChatCard from '../desktopPet/PetChatCard';
 import StickerDeliveryCard from '../desktopPet/StickerDeliveryCard';
 import { stickerCard } from '../../utils/desktopPet/stickerCard';
 const AivenFishSaleReceipt = React.lazy(() => import('../../apps/vrWorld/AivenFishSaleReceipt').then(module => ({ default: module.AivenFishSaleReceipt })));
@@ -38,6 +39,7 @@ import { dataUrlToBlob, isImageValue, useBlobRefUrl } from '../../utils/blobRef'
 import { resolveBubbleCornerRadii, shouldHideBubbleTail } from '../../utils/bubbleAppearance';
 import { formatChatTimeDivider, formatChatTimestamp } from '../../utils/chatMessageGrouping';
 import { isReducedBlurActive } from '../../utils/blurPolicy';
+import { ChatTokenImg, useChatMediaUrl } from './chatMedia';
 import { buildReplySnapshotContent } from '../../utils/applyAssistantPostProcessing';
 import { stripLeakedSourceTags } from '../../utils/sanitize';
 import { fetchBlobForShare, shareOrDownloadBlob } from '../../utils/shareExport';
@@ -888,7 +890,7 @@ const TransferCard: React.FC<{
                             </div>
 
                             {canResolve ? (
-                                <div className="flex gap-3 pt-2">
+                                <div className="sully-chat-transfer-detail-actions flex gap-3 pt-2">
                                     <button
                                         onClick={() => handleResolve('returned')}
                                         className="sully-chat-transfer-return flex-1 py-2.5 rounded-xl text-sm font-medium text-slate-500 bg-slate-100 active:scale-95 transition-transform"
@@ -1426,7 +1428,7 @@ const MessageItem = React.memo(({
     const resolvedUserAvatar = useBlobRefUrl(userAvatar);
     // 气泡底纹画在 CSS background-image 上，拿不到 <img> 那层的自动解析，只能在顶层
     // 无条件解析一次（hook 不能进条件分支）。挂件/头像挂件走 TokenImg，各自组件内解析。
-    const bubbleBgUrl = useBlobRefUrl(styleConfig.backgroundImage);
+    const bubbleBgUrl = useChatMediaUrl(m.type === 'image' || m.type === 'emoji' ? undefined : styleConfig.backgroundImage);
     const [showVoiceText, setShowVoiceText] = useState(previewExpanded);
     // 点击聊天气泡里的图片 → 全屏浅色弹层放大查看；null 表示未打开
     const [previewSrc, setPreviewSrc] = useState<string | null>(null);
@@ -1604,7 +1606,7 @@ const MessageItem = React.memo(({
                     className={`${visible ? 'sully-chat-avatar-wrap' : ''} ${hasCaption ? 'block' : ''} relative ${avatarSizeClass} z-0 ${turnAvatar ? 'sully-chat-turn-avatar' : 'sully-chat-message-avatar'}`}>
                     {visible && (
                         <>
-                            <TokenImg
+                            <ChatTokenImg
                                 value={src}
                                 style={isAnniversaryFrame(styleConfig.avatarDecoration) ? { borderRadius: "50%" } : undefined}
                                 className={`sully-chat-message-avatar-img w-full h-full ${avatarRadiusClass} object-cover shadow-sm ring-1 ring-black/5 relative z-0`}
@@ -1613,7 +1615,7 @@ const MessageItem = React.memo(({
                                 decoding="async"
                             />
                             {styleConfig.avatarDecoration && (
-                                <TokenImg
+                                <ChatTokenImg
                                     value={styleConfig.avatarDecoration}
                                     className="sully-chat-avatar-frame absolute pointer-events-none z-10 max-w-none"
                                     style={avatarDecorationImageStyle(styleConfig, avatarSizePx)}
@@ -1921,7 +1923,7 @@ const MessageItem = React.memo(({
         </div>
     ) : null;
     const senderNameAbovePsyche = !!(senderName && !isUser && isFirstInGroup && centerModules && thinkingChainNode);
-    const commonLayout = (content: React.ReactNode) => (
+    const commonLayout = (content: React.ReactNode, constrainWidth = false) => (
         <>
             {timeDividerNode}
             {/* 群聊：心象卡单独占一行时，发言人名跟到卡片上方，不然名字夹在卡片和气泡中间，看不出卡片是谁的 */}
@@ -2012,7 +2014,7 @@ const MessageItem = React.memo(({
                         <span className="sully-chat-message-sender text-[10px] text-slate-400 ml-1 mb-1">{senderName}</span>
                     )}
                     {!centerModules && thinkingChainNode}
-                    <div className={selectionMode ? 'pointer-events-none' : ''}>
+                    <div className={selectionMode ? 'pointer-events-none' : ''} style={constrainWidth ? { maxWidth: '100%' } : undefined}>
                         {<ChatCardSurface message={m}>{content}</ChatCardSurface>}
                     </div>
                     {/* 工具胶囊放在气泡列的正常文档流里，气泡下方的时间（absolute top-full）会自动排到它下面，两者不会叠在一起。 */}
@@ -2026,6 +2028,8 @@ const MessageItem = React.memo(({
                     )}
                     {/* 这一轮最后那次输出被输出上限截断（见 utils/outputLimit.ts）。多选时同工具胶囊一样让位。 */}
                     {m.metadata?.outputLimitTruncated === true && !selectionMode && <OutputLimitNote hint={outputLimitTruncatedHint()} />}
+                    {/* 自定义 App 写进私聊的消息，入口登记了 openButton 才画（docs/custom-apps.md「写入」）。界面按钮，不是正文；多选时让位。 */}
+                    {!selectionMode && isCustomAppMessage(m) && m.metadata?.initiatedBy && <CustomAppChatOpenButton origin={m.metadata.initiatedBy} />}
                     {(showSendProgress || showBelowTimestamp) && (
                         <div className={`sully-chat-timestamp-slot absolute top-full ${isUser ? 'right-0' : 'left-0'} mt-0.5 px-1 flex items-center gap-1 text-[9px] text-slate-400/80 font-medium whitespace-nowrap pointer-events-none`}>
                             {showSendProgress && <ChatSendProgress phase={sendPhase!} />}
@@ -3494,7 +3498,9 @@ const MessageItem = React.memo(({
         let scoreData: any = null;
         try { scoreData = m.metadata?.scoreCard || JSON.parse(m.content); } catch {}
 
-        if(scoreData?.type==='pet_postcard'||scoreData?.type==='pet_view_card')return commonLayout(<React.Suspense fallback="正在展开卡片…"><PetChatCard data={scoreData}/></React.Suspense>);
+        if (scoreData?.type === 'pet_postcard' || scoreData?.type === 'pet_view_card') {
+            return commonLayout(<PetChatCard data={scoreData} />, true);
+        }
         if (scoreData?.type === 'lifesim_reset_card') {
             return commonLayout(<LifeSimResetCardView card={scoreData} />);
         }

@@ -1,11 +1,14 @@
 import {chooseIdleAct,nextIdleTurn,type IdleSlot} from '../../utils/desktopPet/idleMotion';
 import {BUILTIN_SULLY_ID} from '../../utils/sullyIdentity';
+import {androidPetIsCurrent,finishAndroidPetScreenshot,listenAndroidPet,watchPetGrips} from '../../utils/desktopPet/androidPet';
+import {sharePetScreenshot} from '../../utils/desktopPet/androidScreenshot';
 import {usePetLooks} from '../../utils/desktopPet/usePetLooks';
 import {usePetConcert} from './usePetConcert';
 import {mayObserve,observationDelay,observerIds} from '../../utils/desktopPet/observation';
 import {isSelfPet,selfPetCharacter} from '../../utils/desktopPet/self';
 import {outingName} from '../../utils/desktopPet/raising';
-import PetCardMenu from './PetCardMenu';
+import PetCardMenu,{type PetMenuTab} from './PetCardMenu';
+import PetScreenshotDialog from './PetScreenshotDialog';
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {useOS} from '../../context/OSContext';
 import {AppID, type CharacterProfile} from '../../types';
@@ -87,12 +90,59 @@ function bottomBar(travel: HTMLElement,field=travel.getBoundingClientRect()) {
     }
 }
 
-const DOCK_DRAG_SLOP = 5;
+const DRAG_SLOP = 4;
+// Only the short "lie on a bubble" pose needs to follow message scrolling.
+// Keep a margin on either side of the viewport so the next painted frame
+// can use the previous intersection report without waiting for a callback.
+const BUBBLE_CONTENT='.sully-chat-message-content';
+function trackBubbles(list:Element,schedule:()=>void){
+    const nodes=list.querySelectorAll(BUBBLE_CONTENT);
+    const margin=128;
+    let observer:IntersectionObserver|undefined;
+    let nearby:Element[]|undefined;
+    let scroll=list.scrollTop;
+    if(nodes.length>32 && typeof IntersectionObserver==='function'){
+        const candidates=new Set<Element>();
+        observer=new IntersectionObserver(entries=>{
+            if(!observer)return;
+            for(const item of entries){
+                if(item.isIntersecting)candidates.add(item.target);
+                else candidates.delete(item.target);
+            }
+            nearby=Array.from(candidates).sort((a,b)=>a===b?0:a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
+            schedule();
+        },{root:list,rootMargin:margin+'px 100%'});
+        nodes.forEach(node=>observer!.observe(node));
+    }
+    return {
+        list,
+        measure(){
+            const viewport=list.getBoundingClientRect();
+            // Initial paint, page jumps, and WebViews without an observer
+            // retain the full scan in reverse document order.
+            const current=list.scrollTop;
+            const rows=nearby && Math.abs(current-scroll)<margin ? nearby : nodes;
+            scroll=current;
+            for(let i=rows.length-1;i>=0;i--){
+                const rect=rows[i].getBoundingClientRect();
+                if(rect.top>=viewport.top && rect.top<viewport.bottom)return rect;
+            }
+        },
+        dispose(){observer?.disconnect();observer=undefined;},
+    };
+}
+
 const STANDING_Y = .92;
 const fromRight = (x:number) => x > .5;
 const belowActor = (y:number) => y < .26;
 type PetDrag = {id: string; x: number; y: number; edgeDock: boolean};
 type DragPreview = {actor: HTMLElement; point: PetDrag};
+
+// The first pointer move can precede React's lift commit by a frame. Carry
+// the visible button with the finger until the outer actor takes over.
+function clearEarlyMove(preview?:DragPreview){
+    preview?.actor.querySelector<HTMLElement>('.pet-actor')?.style.removeProperty('translate');
+}
 
 function revealActor(actor:HTMLElement,offset:string){
     return actor.animate?.([{translate:offset},{translate:'0 0'}],{duration:135,easing:'ease-out'});
@@ -113,18 +163,17 @@ function moveLiftedPet({actor,point}:DragPreview, anchor:PetDrag, spanX:number, 
 export default function Stage({state: saved}: {state: PetState}) {
     const os = useOS();
     const locked = os.isLocked;
-    // Each pet can have an unacknowledged position. The last drop also
-    // controls the shared side-dock setting. Keep both through the IDB read.
+    // Drops can be acknowledged separately. Keep each position and side dock
+    // visible until that companion's record catches up.
     const [drops,setDrops]=useState<PetDrag[]>([]);
     useLayoutEffect(()=>{
         setDrops(prev=>{
             if(!prev.length)return prev;
-            const last=prev[prev.length-1],home=saved.pets[last.id];
-            if(locked || (home?.x===last.x && home.y===last.y && saved.peek===last.edgeDock))return [];
-            const next=prev.filter(({id,x,y,edgeDock},index)=>{
+            if(locked)return [];
+            const next=prev.filter(({id,x,y,edgeDock})=>{
                 if(!saved.active.includes(id))return false;
                 const home=saved.pets[id];
-                return home?.x!==x || home.y!==y || (index===prev.length-1 && saved.peek!==edgeDock);
+                return home?.x!==x || home.y!==y || !!home.peek!==edgeDock;
             });
             return next.length===prev.length ? prev : next;
         });
@@ -141,20 +190,18 @@ export default function Stage({state: saved}: {state: PetState}) {
     const state=React.useMemo(()=>{
         if(locked || (!drops.length && !leaving))return saved;
         const pets={...saved.pets};
-        let peek=saved.peek;
         for(const drop of drops){
             if(!saved.active.includes(drop.id) || !pets[drop.id])continue;
-            pets[drop.id]={...pets[drop.id],x:drop.x,y:drop.y};
-            peek=drop.edgeDock;
+            pets[drop.id]={...pets[drop.id],x:drop.x,y:drop.y,peek:drop.edgeDock};
         }
-        if(leaving?.app===os.activeApp && !peek){
-            for(const id of leaving.ids)if(pets[id]?.y===1)pets[id]={...pets[id],y:STANDING_Y};
+        if(leaving?.app===os.activeApp){
+            for(const id of leaving.ids)if(pets[id]?.y===1 && !pets[id].peek)pets[id]={...pets[id],y:STANDING_Y};
         }
-        return {...saved,pets,peek};
+        return {...saved,pets};
     },[drops,leaving,locked,os.activeApp,saved]);
     useEffect(()=>{
-        if(leaving && (locked || leaving.app!==os.activeApp || saved.peek ||
-            !leaving.ids.some(id=>saved.active.includes(id) && saved.pets[id]?.y===1)))setLeaving(undefined);
+        if(leaving && (locked || leaving.app!==os.activeApp ||
+            !leaving.ids.some(id=>saved.active.includes(id) && saved.pets[id]?.y===1 && !saved.pets[id].peek)))setLeaving(undefined);
     },[leaving,locked,os.activeApp,saved]);
     const cast=React.useMemo(()=>state.active.map(id=>isSelfPet(id)?selfPetCharacter(os.userProfile):os.characters.find(c=>c.id===id))
         .filter((c):c is CharacterProfile=>!!c),[state.active,os.characters,os.userProfile]);
@@ -194,16 +241,22 @@ export default function Stage({state: saved}: {state: PetState}) {
     const touch = useRef<{
         id: string;
         pointer: number;
+        pressedAt: number;
+        grip?: string;
         x: number;
         y: number;
         dock: 'left' | 'right' | 'bottom' | null;
         spanX: number;
         spanY: number;
         scale: number;
-        bottomLimit: number;
+        tuckedOffset: number;
         revealOffset?: string;
         lifted?: boolean;
         preview?: DragPreview;
+        anchor?: PetDrag;
+        rawTime?: number;
+        moveFrame?: number;
+        stopRaw?: () => void;
         originX: number;
         originY: number;
         width: number;
@@ -219,7 +272,9 @@ export default function Stage({state: saved}: {state: PetState}) {
         const t=touch.current;
         if(!t?.preview || !drag || t.id!==drag.id)return;
         const {actor}=t.preview;
+        clearEarlyMove(t.preview);
         t.lifted=true;
+        t.anchor=drag;
         moveLiftedPet(t.preview,drag,t.spanX,t.spanY);
         reveal.current?.cancel();
         reveal.current=t.revealOffset ? revealActor(actor,t.revealOffset) : undefined;
@@ -237,50 +292,177 @@ export default function Stage({state: saved}: {state: PetState}) {
     }
     const timers = useRef(new Set<number>());
     const request = useRef<AbortController | null>(null);
-    const latest = useRef({state, locked, app: os.activeApp, partner:os.activeCharacterId, user:os.userProfile});
-    latest.current = {state, locked, app: os.activeApp, partner:os.activeCharacterId, user:os.userProfile};
+    const phoneRequest = useRef<AbortController | null>(null);
+    const [reading,setReading]=useState('');
+    const latest = useRef({state, locked, app: os.activeApp, partner:os.activeCharacterId, user:os.userProfile, dragId:drag?.id});
+    latest.current = {state, locked, app: os.activeApp, partner:os.activeCharacterId, user:os.userProfile, dragId:drag?.id};
 
     usePetSettlement(locked ? null : saved);
 
     const menuAnchor=useRef<HTMLButtonElement|null>(null);
+    const [androidMenu, setAndroidMenu] = useState<{id:string;tab?:PetMenuTab|'chat'}>();
+    const [menuTarget,setMenuTarget]=useState<{tab?:PetMenuTab}>();
+    const [shot,setShot]=useState<{id:string;source:'recent'|'pick';expires:number}>();
+    const shotContext=useRef({os,state});
+    shotContext.current={os,state};
+    const shotChar=shot && cast.find(c=>c.id===shot.id);
+    useEffect(()=>{
+        if(!shot)return;
+        if(!shotChar || !androidPetIsCurrent(shot.id)){setShot(undefined);return;}
+        const timer=window.setTimeout(()=>setShot(undefined),Math.max(0,shot.expires-Date.now()));
+        return ()=>window.clearTimeout(timer);
+    },[shot,shotChar]);
+    useLayoutEffect(()=>{if(locked)setShot(undefined);},[locked]);
+    useEffect(()=>listenAndroidPet((id,action)=>{
+        if(action.lookFailed){
+            os.addToast('造型已保存，手机桌宠暂未更新。收回后重新放出即可使用。','error');
+            return;
+        }
+        if(action.directShot){
+            const ticket=action.directShot;
+            if(shot || os.sysOperation?.status==='processing'){
+                void finishAndroidPetScreenshot(id,ticket).catch(()=>{});
+                return;
+            }
+            // A foreground capture may be suspended between two paint frames.
+            // A newly confirmed Android image supersedes that stale capture.
+            request.current?.abort();
+            const controller=action.shotController??new AbortController();
+            phoneRequest.current=request.current=controller;
+            setBusy(true);
+            setReading(id);
+            // The status follows this request, not a page or a timed speech
+            // bubble. Keep both the image and the reply out of public notices.
+            const user=shotContext.current.os.userProfile;
+            const canNotify=()=>!document.hidden && request.current===controller &&
+                !latest.current.locked && latest.current.user===user && androidPetIsCurrent(id);
+            const clearReading=()=>{
+                if(phoneRequest.current===controller){phoneRequest.current=null;setReading('');}
+                if(request.current===controller){request.current=null;setBusy(false);}
+            };
+            const cancelled=()=>{
+                if(controller.signal.reason?.name==='TimeoutError' && canNotify())
+                    shotContext.current.os.addToast('桌宠识图超时，这次没收到回复','error');
+                clearReading();
+            };
+            controller.signal.addEventListener('abort',cancelled,{once:true});
+            void sharePetScreenshot(id,{ticket,photo:action.photo},()=>shotContext.current,controller.signal).then(reply=>{
+                if(!controller.signal.aborted && canNotify())shotContext.current.os.addToast(
+                    reply?'桌宠已回复，可到私聊查看':'桌宠没收到回复，请检查对话和识图设置',reply?'success':'error');
+            }).finally(()=>{
+                controller.signal.removeEventListener('abort',cancelled);
+                clearReading();
+            });
+            return;
+        }
+        if (!latest.current.state.active.includes(id) || os.sysOperation?.status === 'processing') return;
+        if(action.screenshot && !isSelfPet(id) && androidPetIsCurrent(id)){
+            autoController.current?.abort();
+            setMenu('');setAndroidMenu(undefined);
+            setShot({id,source:action.screenshot,expires:Date.now()+120000});
+        }else if (action.open) setAndroidMenu({id,tab:action.tab});
+        const px = action.scale;
+        if (px !== undefined && resolvePetScalePx(latest.current.state) !== px) {
+            void changePets(s=>{
+                if (s.enabled && s.active.includes(id)) setPetScalePx(s, px);
+            }).catch(()=>os.addToast('桌宠大小保存失败','error'));
+        }
+    }),[os.addToast, os.sysOperation?.status,shot]);
+    useEffect(()=>{
+        if (!androidMenu || locked || os.sysOperation?.status === 'processing') return;
+        setAndroidMenu(undefined);
+        const {id,tab}=androidMenu;
+        if (!chars.some(c=>c.id===id) || !state.pets[id] || !androidPetIsCurrent(id)) return;
+        setShot(undefined);
+        if(tab==='chat'){setMenu('');openPetChat(os,id);return;}
+        menuAnchor.current = null;
+        setMenuTarget({tab});
+        setMenu(id);
+    },[androidMenu,locked,os.sysOperation?.status,chars,state.pets]);
     function openMenu(id:string,button:HTMLButtonElement){
         menuAnchor.current=button;
-
+        setMenuTarget(undefined);
         setMenu(id);
     }
     const scalePx = resolvePetScalePx(state);
     const roamMode = resolveRoamMode(state);
     const theme = resolvePetTheme(state);
     const inChat=os.activeApp===AppID.Chat || os.activeApp===AppID.GroupChat;
-    const compact = state.peek || keyboard;
+    // Only a deliberate drop (y=1) puts a pet on the composer. Editing can
+    // pause roaming but never changes the user's chosen position or motion.
+    const avoidKeyboard=keyboard && !inChat;
+    const compactStage = avoidKeyboard || chars.every(c=>state.pets[c.id]?.peek);
+    const sideGripKey=chars.filter(c=>state.pets[c.id]?.peek).map(c=>[c.id,state.pets[c.id].x,state.pets[c.id].y].join(':')).join('|');
+    useEffect(()=>{
+        if(sideGripKey && !locked && !performance && area.current)return watchPetGrips(area.current);
+    },[sideGripKey,locked,scalePx,performance,os.activeApp]);
     const measureLedge=useRef<(() => void) | null>(null);
     const alignPose=React.useCallback(()=>measureLedge.current?.(),[]);
     const lastBar=useRef<Element>();
+    const ledgeWatch=useRef<{layout:string;dispose:()=>void}>();
+    const stopLedges=React.useCallback(()=>{
+        ledgeWatch.current?.dispose();
+        ledgeWatch.current=undefined;
+    },[]);
+    // A replacement actor may occupy exactly the same slot as its predecessor.
+    const rosterKey=chars.map(c=>c.id).join('|');
+    useLayoutEffect(()=>stopLedges,[stopLedges,locked,os.activeApp,os.activeCharacterId,rosterKey,leaving]);
 
     useLayoutEffect(()=>{
         const travel=area.current;
-        if(!travel || (!locked && os.activeApp===AppID.DesktopPet))return;
-        if(!travel.querySelector('[data-ledge="bottom"]')){
-            lastBar.current=undefined;
-            travel.removeAttribute('data-awaiting-bar');
+        if(!travel || (!locked && os.activeApp===AppID.DesktopPet)){stopLedges();return;}
+        // Only the direct actor wrappers can sit on a rail. Never search the
+        // puppet SVGs while lifting, landing or acknowledging a saved position.
+        let layout='';
+        let bottom=false;
+        for(const actor of travel.children as HTMLCollectionOf<HTMLElement>){
+            const pose=actor.dataset.ledge;
+            if(!pose){
+                if(actor.hasAttribute('data-on-surface'))actor.removeAttribute('data-on-surface');
+                continue;
+            }
+            bottom ||= pose==='bottom';
+            layout += [actor.dataset.index,pose,actor.dataset.canvas,actor.style.left,actor.hasAttribute('data-static-dock') && actor.hasAttribute('data-peeking'),actor.hidden].join(':')+'|';
         }
-        if(!travel.querySelector('.pet-at[data-ledge]')){
-            travel.removeAttribute('data-changing-app');
-            travel.querySelectorAll('[data-on-surface]').forEach(el=>el.removeAttribute('data-on-surface'));
+        if(!bottom){
+            lastBar.current=undefined;
+            if(travel.hasAttribute('data-awaiting-bar'))travel.removeAttribute('data-awaiting-bar');
+        }
+        // An optimistic drop, its DB notification and its acknowledgement
+        // describe the same visible rail. Keep one subscription across them.
+        if(ledgeWatch.current?.layout===layout)return;
+        if(ledgeWatch.current)stopLedges();
+        if(!layout){
+            if(travel.hasAttribute('data-changing-app'))travel.removeAttribute('data-changing-app');
             return;
         }
         let raf=0;
         let confirmMissing=0;
         let currentBar:Element|undefined;
         let followsMessage=false;
-        // Message scrolling does not move the composer. Keep observing the
-        // composer's size, keyboard and viewport independently.
-        const inMessageList=(target:EventTarget|null)=>!followsMessage && currentBar?.isConnected &&
-            currentBar.matches('.sully-chat-inputbar') && target instanceof Element && !!target.closest('.sully-chat-messages');
-        const onScroll=(event:Event)=>{if(!inMessageList(event.target))schedule();};
+        let bubbles:ReturnType<typeof trackBubbles>|undefined;
+        // Changes inside the composer (draft, toolbar icons) and list don't
+        // move the rail. ResizeObserver still tracks changes in its actual
+        // height. Only a companion lying on a message follows scrolling.
+        const insideChat=(target:EventTarget|null)=>currentBar?.isConnected &&
+            currentBar.matches('.sully-chat-inputbar') && target instanceof Element &&
+            (currentBar.contains(target) || (!followsMessage && !!target.closest('.sully-chat-messages')));
+        const onScroll=(event:Event)=>{if(!insideChat(event.target))schedule();};
+        const onTransition=(event:Event)=>{if(event.target===currentBar || !insideChat(event.target))schedule();};
         const schedule=()=>{if(!raf)raf=requestAnimationFrame(attach);};
         const shell=travel.closest('.sully-phone-shell');
-        const resize=new ResizeObserver(()=>measureNow());
+        let travelWidth=0,travelHeight=0,barWidth=0,barHeight=0;
+        const resize=new ResizeObserver(entries=>{
+            // observe() also reports the initial size. A synchronous pose
+            // measurement or the viewport callback may already have covered it.
+            if(!raf && entries?.length && entries.every(({target,borderBoxSize})=>{
+                const box=borderBoxSize?.[0];
+                return box && (target===travel
+                    ? box.inlineSize===travelWidth && box.blockSize===travelHeight
+                    : target===currentBar && box.inlineSize===barWidth && box.blockSize===barHeight);
+            }))return;
+            measureNow();
+        });
         const attach=()=>{
             raf=0;
             // Wait through both lazy app entry and the optional character
@@ -291,8 +473,10 @@ export default function Stage({state: saved}: {state: PetState}) {
             travel.toggleAttribute('data-changing-app',!!entering);
             if(entering)return;
             const field=travel.getBoundingClientRect();
-            if(!field.height || !travel.clientHeight)return;
-            const scale=field.height/travel.clientHeight;
+            travelHeight=travel.clientHeight;
+            if(!field.height || !travelHeight)return;
+            const scale=field.height/travelHeight;
+            travelWidth=field.width/scale;
             let surface=locked ? undefined : bottomBar(travel,field);
             // A dialog can obscure a bar without removing it. Keep the last
             // rail, but still clear obsolete anchors on actors being lifted.
@@ -302,8 +486,8 @@ export default function Stage({state: saved}: {state: PetState}) {
             }
             const bar=surface?.element;
             lastBar.current=bar;
-            const missing=!bar && page && !locked && !state.peek && !document.hidden && os.activeApp!==AppID.Launcher &&
-                travel.querySelector('[data-ledge="bottom"]');
+            const missing=!bar && page && !locked && !document.hidden && os.activeApp!==AppID.Launcher &&
+                bottom;
             travel.toggleAttribute('data-awaiting-bar',!!missing);
             if(!missing){
                 cancelAnimationFrame(confirmMissing);
@@ -315,7 +499,8 @@ export default function Stage({state: saved}: {state: PetState}) {
                     confirmMissing=0;
                     if(document.hidden || !page.isConnected)return;
                     if(bottomBar(travel)){schedule();return;}
-                    const ids=state.active.filter(id=>state.pets[id]?.y===1 && id!==drag?.id);
+                    const {state,dragId}=latest.current;
+                    const ids=state.active.filter(id=>state.pets[id]?.y===1 && !state.pets[id].peek && id!==dragId);
                     if(!ids.length)return;
                     setLeaving({app:os.activeApp,ids});
                     // A fast app switch can beat the original Dock write.
@@ -327,8 +512,8 @@ export default function Stage({state: saved}: {state: PetState}) {
                         return next;
                     });
                     void changePets(s=>{
-                        if(s.peek || latest.current.locked || latest.current.app!==os.activeApp)return;
-                        for(const id of ids)if(s.active.includes(id) && s.pets[id]?.y===1)s.pets[id].y=STANDING_Y;
+                        if(latest.current.locked || latest.current.app!==os.activeApp)return;
+                        for(const id of ids)if(s.active.includes(id) && s.pets[id]?.y===1 && !s.pets[id].peek)s.pets[id].y=STANDING_Y;
                     }).catch(err=>os.addToast(err.message,'error'));
                 });
             }
@@ -338,9 +523,11 @@ export default function Stage({state: saved}: {state: PetState}) {
                 currentBar=bar;
             }
             const rail=surface?.box;
+            barWidth=(rail?.width || 0)/scale;
+            barHeight=(rail?.height || 0)/scale;
             let bubble:DOMRect|undefined;
             followsMessage=false;
-            for(const actor of travel.querySelectorAll<HTMLElement>('.pet-at')){
+            for(const actor of travel.children as HTMLCollectionOf<HTMLElement>){
                 const pose=actor.dataset.ledge;
                 if(!pose){delete actor.dataset.onSurface;continue;}
                 const canvas=Number(actor.dataset.canvas);
@@ -354,20 +541,16 @@ export default function Stage({state: saved}: {state: PetState}) {
                 if(pose==='lieBubble'){
                     if(!followsMessage){
                         followsMessage=true;
-                        const messages=shell?.querySelector('.sully-chat-messages');
-                        if(messages){
-                            const viewport=messages.getBoundingClientRect();
-                            const nodes=messages.querySelectorAll('.sully-chat-message-content');
-                            for(let i=nodes.length-1;i>=0;i--){
-                                const rect=nodes[i].getBoundingClientRect();
-                                if(rect.top>=viewport.top && rect.top<viewport.bottom){bubble=rect;break;}
-                            }
+                        if(!bubbles){
+                            const list=shell?.querySelector('.sully-chat-messages');
+                            if(list)bubbles=trackBubbles(list,schedule);
                         }
+                        bubble=bubbles?.measure();
                     }
                     box=bubble || rail;
                 }
                 const imageDock=dock && !svg;
-                const fraction=hanging?1:imageDock ? (actor.hasAttribute('data-peeking') ? .68 : .32) : resting || (dock ? .48 : ground);
+                const fraction=hanging?1:imageDock ? (actor.hasAttribute('data-peeking') ? .68 : .41) : resting || (dock ? .48 : ground);
                 const top=hanging?0:((box?.top??field.bottom)-field.top)/scale-canvas*fraction;
                 let left=actor.style.left;
                 if(box && (pose==='hideChat'||pose==='lieBubble')){
@@ -378,40 +561,58 @@ export default function Stage({state: saved}: {state: PetState}) {
                 actor.style.setProperty('--ledge-top',top+'px');
                 // Restrict a tucked actor to the exposed head. The input bar and Dock
                 // remain clickable even where the detached paws overlap them.
-                const hit=dock ? Math.max(44,Math.min(canvas*fraction,canvas*(actor.hasAttribute('data-peeking') ? .48 : .255))) : 0;
-                actor.style.setProperty('--dock-pad',dock?canvas*fraction-hit+'px':'0px');
-                actor.style.setProperty('--ledge-hit-height',(dock?hit:Math.min(1,fraction+(resting ? .05 : 0))*canvas)+'px');
+                const railY=canvas*fraction;
+                const hit=imageDock ? Math.max(44,railY)+'px' : dock
+                    ? 'max(44px,min('+railY+'px,var(--dock-reach)))'
+                    : Math.min(1,fraction+(resting ? .05 : 0))*canvas+'px';
+                actor.style.setProperty('--dock-pad',dock?'calc('+railY+'px - var(--ledge-hit-height))':'0px');
+                actor.style.setProperty('--ledge-hit-height',hit);
                 if(!actor.hasAttribute('data-on-surface'))actor.dataset.onSurface='';
             }
         };
-        const measureNow=()=>{cancelAnimationFrame(raf);attach();};
-        // A child's async rig can finish without rerendering this stage. Use
-        // its actual ledge before paint rather than a frame at the estimate.
-        measureLedge.current=measureNow;
-        attach();schedule();
-        resize.observe(travel);
+        const measureNow=()=>{
+            // onPoseReady runs after the SVG has changed. Its synchronous
+            // measurement already includes those mutations. Bubble followers
+            // still need the mutation records to update their list of rows.
+            if(!bubbles)observer.takeRecords();
+            cancelAnimationFrame(raf);
+            attach();
+        };
         // The SVG and the active app's bottom bar can mount after the stage.
         // Do not watch the animated paths or the inline positions we write above.
         const observer=new MutationObserver(records=>{
+            if(bubbles && (!bubbles.list.isConnected || records.some(r=>r.type==='childList' && bubbles!.list.contains(r.target) &&
+                [...r.addedNodes,...r.removedNodes].some(el=>el instanceof Element && (el.matches(BUBBLE_CONTENT)||el.querySelector(BUBBLE_CONTENT)))))){
+                bubbles.dispose();
+                bubbles=undefined;
+                schedule();
+            }
             if(records.some(r=>r.type==='attributes' ? r.attributeName==='data-app-entered' || r.target instanceof SVGSVGElement :
-                !(r.target instanceof SVGElement) && !inMessageList(r.target) && (!(r.target instanceof Element) || !r.target.closest('.pet-stage') || r.target.closest('.pet-vector'))))schedule();
+                !(r.target instanceof SVGElement) && !insideChat(r.target) && (!(r.target instanceof Element) || !r.target.closest('.pet-stage') || r.target.closest('.pet-vector'))))schedule();
         });
-        observer.observe(travel.closest('.sully-phone-shell')||travel,{childList:true,subtree:true,attributeFilter:['data-ledge','data-ground','data-app-entered']});
+        // A child's async rig can finish without rerendering this stage.
+        measureLedge.current=measureNow;
+        attach();
+        if(!travelHeight)schedule(); // retry an unlaid-out or entering page
+        resize.observe(travel,{box:'border-box'});
+        observer.observe(shell||travel,{childList:true,subtree:true,attributeFilter:['data-ledge','data-ground','data-app-entered']});
         document.addEventListener('scroll',onScroll,true);
         document.addEventListener('visibilitychange',schedule);
-        document.addEventListener('transitionend',schedule,true);
+        document.addEventListener('transitionend',onTransition,true);
         window.visualViewport?.addEventListener('resize',schedule);
         window.visualViewport?.addEventListener('scroll',schedule);
-        return ()=>{
+        const dispose=()=>{
             measureLedge.current=null;
+            bubbles?.dispose();
             cancelAnimationFrame(raf);cancelAnimationFrame(confirmMissing);resize.disconnect();observer.disconnect();
             document.removeEventListener('scroll',onScroll,true);
             document.removeEventListener('visibilitychange',schedule);
-            document.removeEventListener('transitionend',schedule,true);
+            document.removeEventListener('transitionend',onTransition,true);
             window.visualViewport?.removeEventListener('resize',schedule);
             window.visualViewport?.removeEventListener('scroll',schedule);
         };
-    },[locked,keyboard,state.peek,os.activeApp,os.activeCharacterId,action,drag?.id,state.active.join('|'),scalePx,state.pets,roamPos,loadingLook,leaving]);
+        ledgeWatch.current={layout,dispose};
+    });
     const clear = () => {
         timers.current.forEach(window.clearTimeout);
         timers.current.clear();
@@ -523,16 +724,21 @@ export default function Stage({state: saved}: {state: PetState}) {
     // One timeout wakes the earliest eligible actor, using the current cast.
     const lastTrick=useRef(new Map<string,string>());
     const idleTurn=useRef<(slot:IdleSlot)=>boolean>(()=>false);
-    const idleCast=chars.filter(c=>{
+    // 旅行中的伙伴可坐船跟唱，但仍不参加散步、闲聊和多人闲置动作。
+    const available=chars.filter(c=>{
         const p=state.pets[c.id];
-        return p && !p.outing && !p.task && (p.y!==1 || segmentedProject(c));
+        return p && !p.peek && !p.task && (!p.outing || p.outing.kind==='travel');
     });
-    const singers=idleCast.filter(c=>segmentedProject(c)).map(c=>c.id);
+    const idleCast=available.filter(c=>{
+        const p=state.pets[c.id];
+        return !p.outing && (p.y!==1 || segmentedProject(c));
+    });
+    const singers=available.filter(c=>segmentedProject(c)).map(c=>c.id);
     const concert=usePetConcert(singers);
-    const free=Boolean(!locked && !state.peek && !menu && !drag && !busy && !performance && !line &&
-        action.motion==='idle' && idleCast.length && os.activeApp!==AppID.DesktopPet);
+    const free=!locked && !menu && !shot && !drag && !busy && !performance && !line &&
+        action.motion==='idle' && os.activeApp!==AppID.DesktopPet;
     const singer=free && !keyboard ? concert.lead : undefined;
-    const readyForIdle=free && !singer;
+    const readyForIdle=free && !singer && idleCast.length>0;
     idleTurn.current=slot=>{
         if(!readyForIdle || document.hidden || request.current || touch.current)return false;
         if(area.current?.hasAttribute('data-changing-app'))return false;
@@ -604,7 +810,7 @@ export default function Stage({state: saved}: {state: PetState}) {
     const hasFloor=!keyboard && idleCast.some(c=>state.pets[c.id].y!==1);
     useEffect(()=>{
         const due=deadlines.current;
-        if(state.peek || locked || !idleCast.length){
+        if(locked || !idleCast.length){
             due.clear();
             return;
         }
@@ -641,7 +847,7 @@ export default function Stage({state: saved}: {state: PetState}) {
             document.removeEventListener('visibilitychange',schedule);
             reduced.removeEventListener('change',schedule);
         };
-    },[readyForIdle,locked,state.peek,idleCast.length,dockKey,hasFloor]);
+    },[readyForIdle,locked,idleCast.length,dockKey,hasFloor]);
 
 
     // Dismiss floating menu when clicking outside on screen
@@ -668,10 +874,13 @@ export default function Stage({state: saved}: {state: PetState}) {
         clear();
         setLine(null);
         return () => {
-            request.current?.abort();
+            // A page capture belongs to that page. An explicitly shared
+            // Android photo belongs to the user and native pet session.
+            if(request.current!==phoneRequest.current)request.current?.abort();
             clear();
         };
     }, [locked, os.activeApp, state.active.join('|')]);
+    useLayoutEffect(()=>()=>phoneRequest.current?.abort(),[locked,os.userProfile]);
 
     useEffect(() => {
         if (locked) { setKeyboard(false); return; }
@@ -702,11 +911,11 @@ export default function Stage({state: saved}: {state: PetState}) {
         if (locked) return;
         const newcomer = chars.find(c => !greeted.current.includes(c.id));
         greeted.current = chars.map(c => c.id);
-        if (newcomer && !state.peek && state.pets[newcomer.id]?.y!==1) react(newcomer, localReaction(latest.current.state,newcomer.id, 'hello'), 'wave');
+        if (newcomer && !state.pets[newcomer.id]?.peek && state.pets[newcomer.id]?.y!==1) react(newcomer, localReaction(latest.current.state,newcomer.id, 'hello'), 'wave');
     }, [locked, chars.map(c => c.id).join('|')]);
 
     useEffect(() => {
-        if (!locked && keyboard && !state.peek && chars[0] && state.pets[chars[0].id]?.y!==1 && !reply && !(inChat && segmentedProject(chars[0]))) react(chars[0], localReaction(latest.current.state,chars[0].id, 'keyboard'), 'tilt');
+        if (!locked && keyboard && chars[0] && !state.pets[chars[0].id]?.peek && state.pets[chars[0].id]?.y!==1 && !reply && !(inChat && segmentedProject(chars[0]))) react(chars[0], localReaction(latest.current.state,chars[0].id, 'keyboard'), 'tilt');
     }, [keyboard]);
 
     const canGlance=()=>document.hasFocus() && !document.querySelector('input:focus,textarea:focus,[contenteditable=true]:focus');
@@ -724,8 +933,16 @@ export default function Stage({state: saved}: {state: PetState}) {
             latest.current.partner===initial.partner && (!automatic || (canGlance() &&
                 mayObserve(latest.current.state,char.id,app) && JSON.stringify(latest.current.state.observation)===observationKey)) &&
             latest.current.state.enabled && latest.current.state.active.includes(char.id) && !blocked(app,latest.current.state);
+        const onHidden=()=>{if(document.hidden)controller.abort();};
+        document.addEventListener('visibilitychange',onHidden);
         try{
-            await new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+            await new Promise<void>(done=>{
+                const signal=controller.signal;
+                const finish=()=>{cancelAnimationFrame(frame);signal.removeEventListener('abort',finish);done();};
+                let frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(finish);});
+                signal.addEventListener('abort',finish,{once:true});
+            });
+            if(!valid())return;
             const view=await capturePetView(char.id,mode,app,state,valid);
             if(!view.text.trim())throw Error('这一屏没有可分享的文字');
             petEvent(automatic?'自动发起':'手动发起');petEvent(mode==='image'?'截图看页':'文字看页');
@@ -742,16 +959,23 @@ export default function Stage({state: saved}: {state: PetState}) {
             if(!valid()){petEvent('页面已变');return;}
             petEvent('请求失败');
             if(!automatic)os.addToast(error instanceof Error?error.message:'没收到角色短评','error');
-        }finally{if(automatic)autoController.current=null;request.current=null;setBusy(false);}
+        }finally{
+            document.removeEventListener('visibilitychange',onHidden);
+            if(autoController.current===controller)autoController.current=null;
+            if(request.current===controller){request.current=null;setBusy(false);}
+        }
     };
 
     // Share one window across the roster. Rotate only among explicitly
     // authorised, currently active partners, with one API request per turn.
     const lastObserver=useRef('');
+    useEffect(()=>{
+        if(state.pets[lastObserver.current]?.peek)autoController.current?.abort();
+    },[state.pets]);
     const autoRun=useRef<()=>void>(()=>{});
     autoRun.current=()=>{
         const spec=state.observation;
-        if(locked||state.peek||!spec||menu||line||performance||action.motion!=='idle'||keyboard||touch.current||request.current||
+        if(locked||!spec||menu||shot||line||performance||action.motion!=='idle'||keyboard||touch.current||request.current||
             !canGlance()||blocked(os.activeApp,state))return;
         const eligible=observerIds(spec).filter(id=>mayObserve(state,id,os.activeApp) && chars.some(c=>c.id===id));
         if(!eligible.length)return;
@@ -763,7 +987,7 @@ export default function Stage({state: saved}: {state: PetState}) {
     };
 
     const observationKey=JSON.stringify(state.observation);
-    const canScheduleObservation=!locked && !state.peek && !!state.observation &&
+    const canScheduleObservation=!locked && !!state.observation &&
         chars.some(char=>mayObserve(state,char.id,os.activeApp));
     useEffect(()=>{
         const spec=state.observation;
@@ -792,9 +1016,9 @@ export default function Stage({state: saved}: {state: PetState}) {
     },[canScheduleObservation,observationKey,state.active.join('|')]);
 
     const lastChatter=useRef<string | undefined>(undefined);
-    useLocalChatter(state, os.activeApp, !locked && !state.peek && idleCast.some(c=>state.pets[c.id].y!==1), () => {
-        if (document.hidden || state.peek || menu || line || performance || action.motion!=='idle' || keyboard || touch.current || request.current || blocked(os.activeApp,state)) return;
-        const free=chars.filter(c=>{const pet=state.pets[c.id];return pet && pet.y!==1 && !pet.outing && !pet.task;});
+    useLocalChatter(state, os.activeApp, !locked && idleCast.some(c=>state.pets[c.id].y!==1), () => {
+        if (document.hidden || menu || line || performance || action.motion!=='idle' || keyboard || touch.current || request.current || blocked(os.activeApp,state)) return;
+        const free=idleCast.filter(c=>state.pets[c.id].y!==1);
         if(!free.length)return;
         const char = free[Math.floor(Math.random()*free.length)];
         const text=localReaction(state,char.id,'observe',Math.random,lastChatter.current);
@@ -823,6 +1047,8 @@ export default function Stage({state: saved}: {state: PetState}) {
         if (!t || (e && t.pointer !== e.pointerId)) return;
         cancelHold();
         reveal.current?.cancel();
+        if(!t.lifted)clearEarlyMove(t.preview);
+        t.stopRaw?.();
         touch.current = null;
         setDrag(null);
         if (t.mode === 'lift' || t.mode === 'pet') {
@@ -836,12 +1062,15 @@ export default function Stage({state: saved}: {state: PetState}) {
         window.addEventListener('blur', cancel);
         document.addEventListener('visibilitychange', visibility);
         return () => {
-            cancelHold(); touch.current = null;
+            cancelHold();
+            if(!touch.current?.lifted)clearEarlyMove(touch.current?.preview);
+            touch.current?.stopRaw?.();
+            touch.current = null;
             window.removeEventListener('blur', cancel);
             document.removeEventListener('visibilitychange', visibility);
         };
     }, [os.activeApp, state.active.join('|')]);
-    const partners=selected && segmentedProject(selected)?[selected,...chars.filter(c=>c!==selected && state.pets[c.id]?.y!==1 && !state.pets[c.id]?.task && !state.pets[c.id]?.outing && segmentedProject(c))]:[];
+    const partners=selected && segmentedProject(selected)?[selected,...idleCast.filter(c=>c!==selected && state.pets[c.id].y!==1 && segmentedProject(c))]:[];
     const perform=(item:PetAct)=>{
         if(!selected || partners.length<item.count)return;
         setMenu('');
@@ -851,32 +1080,47 @@ export default function Stage({state: saved}: {state: PetState}) {
         setPerformance({act:item,ids:cast.map(c=>c.id),projects:cast.map(c=>segmentedProject(c)!)});
     };
     if (!chars.length) return null;
+    const readingId=!locked && state.active.includes(reading) ? reading : '';
+    // On the pet's own setup screen the roaming actor is deliberately hidden.
+    // Keep one compact indicator there and while the actor is in a menu/show.
+    const detachedReading=!!readingId && (os.activeApp===AppID.DesktopPet || !!menu ||
+        !!performance?.ids.includes(readingId) || (loadingLook && readingId===BUILTIN_SULLY_ID));
 
     return (
         <div
-            className={'pet-stage pet-size-' + state.size + (compact ? ' pet-compact' : '')}
+            className={'pet-stage pet-size-' + state.size + (compactStage ? ' pet-compact' : '')}
+            data-tw-static="self"
             data-pet-theme={theme}
             style={{'--pet': scalePx + 'px'} as React.CSSProperties}
+            data-android-menu={!!menu && !locked && !menuAnchor.current || undefined}
+            data-android-reading={detachedReading || undefined}
             aria-label="随行桌宠舞台"
         >
-            <div ref={area} className="pet-travel">
+            {detachedReading && <span role="status" className="pet-balloon pet-reading">正在识图中…</span>}
+            <div ref={area} className="pet-travel" data-tw-static="">
                 {chars.map((char, i) => {
                     const p = state.pets[char.id];
                     if (!p || (loadingLook && char.id===BUILTIN_SULLY_ID)) return null;
                     const livePos = posOf(char.id);
                     const x = drag?.id === char.id ? drag.x : livePos.x;
                     const y = drag?.id === char.id ? drag.y : livePos.y;
-                    const speaks = !locked && line?.charId === char.id;
+                    const readingHere=readingId===char.id && !detachedReading;
+                    const speaks = !readingHere && !locked && line?.charId === char.id;
+                    const compact = p.peek || avoidKeyboard;
                     const isWalking = !compact && drag?.id !== char.id && Boolean(roamPos[char.id]?.walking);
                     const explicit = action.id === char.id && action.motion !== 'idle';
                     const split = Boolean(segmentedProject(char));
                     // y=1 is reserved for an intentional bottom drop. It survives a
                     // reload and follows the frontmost toolbar, even without a keyboard.
-                    const bottomDock = !state.peek && p.y===1 && drag?.id!==char.id;
-                    const docked = state.peek || bottomDock;
+                    const bottomDock = !p.peek && p.y===1 && drag?.id!==char.id;
+                    const docked = p.peek || bottomDock;
                     const dockShow=bottomDock && explicit && action.motion.startsWith('dock:');
                     const singing = singer===char.id;
-                    const currentMotion = singing ? 'sing' : bottomDock ? (dockShow?action.motion:'hideChat') : state.peek && drag?.id!==char.id ? 'peek' : explicit ? action.motion : keyboard && inChat?'hideChat':(p.task?.kind==='study'||p.outing?.kind==='study')?'study':'idle';
+                    const currentMotion = singing ? 'sing'
+                        : bottomDock ? (dockShow ? action.motion : 'hideChat')
+                        : p.peek && drag?.id!==char.id ? 'peek'
+                        : explicit ? action.motion
+                        : (p.task?.kind==='study'||p.outing?.kind==='study') ? 'study' : 'idle';
                     const currentSnack = action.id === char.id ? action.snack : null;
                     // Keyboard avoidance is temporary. A deliberate edge dock
                     // keeps the user's size, even during the pull-out gesture.
@@ -886,32 +1130,35 @@ export default function Stage({state: saved}: {state: PetState}) {
                     const canvas = split ? 472 * unit : liveSize(size);
                     const actorWidth = split ? 260 * unit : liveSize(size);
                     const posX = bottomDock ? p.x : tucked ? (p.x < .5 ? 0 : 1) : x;
-                    const sideMates = state.peek ? chars.filter(c => (state.pets[c.id]?.x < .5) === (p.x < .5)) : [];
+                    const sideMates = p.peek ? chars.filter(c => state.pets[c.id]?.peek && (state.pets[c.id]?.x < .5) === (p.x < .5)) : [];
                     const dockY = sideMates.length < 2 ? p.y : (.5 + sideMates.indexOf(char)) / sideMates.length;
-                    const posY = tucked ? (state.peek ? dockY : .14 + i * .22) : y;
+                    const posY = tucked ? (p.peek ? dockY : .14 + i * .22) : y;
                     const pose = currentMotion.replace(/^show:/,'');
-                    const ledge = drag?.id===char.id || state.peek ? undefined
+                    const ledge = drag?.id===char.id || p.peek ? undefined
                         : bottomDock ? 'bottom'
                         : split && ['hideChat','lieBubble','doze','hang','study'].includes(pose) ? pose
                         : split && pose==='sleepy' ? 'doze'
                         : !tucked && posY===1 ? 'stand'
                         : split && currentMotion.startsWith('show:') ? 'prop' : undefined;
                     // Leave at least 44 CSS pixels reachable on the smallest setting.
-                    const sideShift = Math.min(38, Math.max(0, 100 * (1 - 44 / actorWidth)));
+                    const sideShift = Math.min(split ? 38 : 31, Math.max(0, 100 * (1 - 44 / actorWidth)));
 
                     // Work in the travel area's local pixels, including in a scaled phone.
                     // Track the exposed part of the pet so a long pull stays under the finger.
-                    function dragPosition(t: NonNullable<typeof touch.current>, e: React.PointerEvent<HTMLButtonElement>, lift = false): PetDrag {
+                    function dragPosition(t: NonNullable<typeof touch.current>, e: Pick<PointerEvent,'clientX'|'clientY'>, lift = false): PetDrag {
                         const {spanX, spanY, scale} = t;
                         const dx = (e.clientX - t.x) / scale;
                         const dy = (e.clientY - t.y) / scale;
                         const left = t.originX + dx;
                         const top = t.originY + dy;
-                        // Even while the grab point is still beyond the edge, move with
-                        // each small pull. A hard clamp here would leave a dead zone.
-                        const visibleX = t.dock === 'left' ? Math.max(left, dx * .6)
-                            : t.dock === 'right' ? Math.min(left, spanX + dx * .6) : left;
-                        const visibleY = t.dock === 'bottom' ? Math.min(top, t.bottomLimit + dy * .6) : top;
+                        // Clamp the starting anchor once. Keep the entire pointer
+                        // delta, even while the hidden part is still sliding out.
+                        const visibleX = t.dock === 'left' ? Math.max(t.originX, 0) + dx
+                            : t.dock === 'right' ? Math.min(t.originX, spanX) + dx : left;
+                        // The rail pose translates the head downward inside its SVG.
+                        // Carry that visible position into the full rig, clamping only
+                        // at the screen edge. Don't snap its feet to the top of the bar.
+                        const visibleY = t.dock === 'bottom' ? Math.min(t.originY+t.tuckedOffset, spanY) + dy : top;
                         const x = clamp01(visibleX / spanX);
                         const y = clamp01(visibleY / spanY);
                         // Ease only the hidden portion into view. Pointer movement itself has no transition.
@@ -926,16 +1173,79 @@ export default function Stage({state: saved}: {state: PetState}) {
                         return {id: char.id, x, y, edgeDock};
                     }
 
+                    function move(e:Pick<PointerEvent,'pointerId'|'clientX'|'clientY'|'timeStamp'|'type'>,button:HTMLButtonElement){
+                        const t = touch.current;
+                        if (!area.current || t?.pointer !== e.pointerId || t.mode === 'menu' || t.mode === 'cancelled') return;
+                        const raw=e.type==='pointerrawupdate';
+                        if(raw)t.rawTime=e.timeStamp;
+                        else if(t.rawTime!==undefined && e.timeStamp<=t.rawTime)return;
+                        const starting=t.mode!=='lift';
+                        if(starting){
+                            const absX = Math.abs(e.clientX - t.x);
+                            const absY = Math.abs(e.clientY - t.y);
+                            if(absX*absX+absY*absY<=DRAG_SLOP*DRAG_SLOP)return;
+                            cancelHold();
+                            if (keyboard && !t.dock && !inChat) { t.mode = 'cancelled'; return; }
+                            const gentleCrownStroke = !t.dock && t.crown && absX > absY * 1.6 &&
+                                absX <= Math.min(t.width * .5,28*t.scale) && absY < 12*t.scale &&
+                                (t.mode==='pet' || absX <= .34*t.scale*(e.timeStamp-t.pressedAt));
+                            if(gentleCrownStroke){
+                                if(t.mode!=='pet'){
+                                    t.mode='pet';
+                                    setMenu('');
+                                    setAction(prev=>({id:char.id,motion:'pet',seq:prev.seq+1,snack:null}));
+                                }
+                                return;
+                            }
+                            t.mode = 'lift';
+                            setMenu('');
+                            clear();
+                            setReply(false);
+                            setLine({charId: char.id, charName: char.name, text: localReaction(latest.current.state,char.id, 'lift')});
+                            setAction(prev => ({id: char.id, motion: 'lift', seq: prev.seq + 1, snack: null}));
+                        }
+
+                        if (t.mode === 'lift') {
+                            const stepDelta = e.clientX - t.lastX;
+                            if (Math.abs(stepDelta) > 12) {
+                                const dir = Math.sign(stepDelta);
+                                if (t.dir !== 0 && dir !== t.dir) t.reversals += 1;
+                                t.dir = dir;
+                                t.lastX = e.clientX;
+                            }
+                            const next=dragPosition(t,e,starting);
+                            const prev=t.preview?.point;
+                            const actor=button.parentElement!;
+                            t.preview={actor,point:next};
+                            if(!t.anchor){
+                                button.style.translate=`${(e.clientX-t.x)/t.scale}px ${(e.clientY-t.y)/t.scale}px`;
+                            }else if(t.moveFrame===undefined){
+                                // WebView can deliver many hardware samples per
+                                // paint. Track all reversals but write only the
+                                // latest point, comparing to the last painted one.
+                                if(raw)t.moveFrame=requestAnimationFrame(()=>{
+                                    t.moveFrame=undefined;
+                                    if(touch.current===t && t.preview && t.anchor)
+                                        moveLiftedPet(t.preview,t.anchor,t.spanX,t.spanY,prev);
+                                });
+                                else moveLiftedPet(t.preview,t.anchor,t.spanX,t.spanY,prev);
+                            }
+                            if(!prev)setDrag(next);
+                        }
+                    }
+
                     return (
                         <div
                             key={char.id}
                             data-index={i}
                             data-canvas={canvas}
+                            data-pet-grip={drag?.id===char.id ? touch.current?.grip : undefined}
                             data-docked={tucked && currentMotion==='peek' && split || undefined}
                             data-peeking={docked && explicit && action.motion==='peek' || undefined}
                             data-voyage={p.outing?.kind==='travel' && !compact && currentMotion!=='hideChat' || undefined}
                             data-static-dock={bottomDock && !split || undefined}
                             data-ledge={ledge}
+                            data-side-grip={p.peek && drag?.id!==char.id || undefined}
                             hidden={performance?.ids.includes(char.id)}
                             className={
                                 'pet-at' +
@@ -963,6 +1273,8 @@ export default function Stage({state: saved}: {state: PetState}) {
                                     <span><span ref={concert.lyric} dir="auto"/></span>
                                 </div>
                             )}
+                            {readingHere && <span role="status" className={'pet-balloon pet-reading' +
+                                (fromRight(posX)?' from-right':'') + (belowActor(posY)?' below':'')}>正在识图中…</span>}
                             {speaks && !menu && (
                                 <button
                                     key={drag?.id===char.id ? 'lift' : 'line'}
@@ -1001,17 +1313,26 @@ export default function Stage({state: saved}: {state: PetState}) {
                                     // The short hit target starts below the actual canvas when
                                     // tucked. Also grab a walking pet where it is, mid-transition.
                                     const actor=button.parentElement!;
-                                    const drawn=actor.getBoundingClientRect();
+                                    const drawn=ledge ? actor.getBoundingClientRect() : b;
+                                    const tuckedPose=bottomDock && split
+                                        ? actor.querySelector<SVGGElement>('svg[data-puppet] [data-standing]')?.transform?.baseVal
+                                        : undefined;
                                     touch.current = {
                                         id: char.id,
                                         pointer: e.pointerId,
+                                        pressedAt: e.timeStamp,
+                                        // Keep the grabbed point under the finger during the
+                                        // lift swing, in the player's 472-unit drawing space.
+                                        grip: split && !docked && drawn.height
+                                            ? [236+(e.clientX-drawn.left-drawn.width/2)*472/drawn.height,
+                                                (e.clientY-drawn.top)*472/drawn.height].join(',') : undefined,
                                         x: e.clientX,
                                         y: e.clientY,
-                                        dock: bottomDock ? 'bottom' : state.peek ? (posX === 0 ? 'left' : 'right') : null,
+                                        dock: bottomDock ? 'bottom' : p.peek ? (posX === 0 ? 'left' : 'right') : null,
                                         spanX, spanY, scale,
                                         originX: drawn.width ? (drawn.left - field.left) / scale : startPos.x * spanX,
                                         originY: drawn.height ? (drawn.top - field.top) / scale : startPos.y * spanY,
-                                        bottomLimit: bottomDock ? (b.bottom - field.top) / scale - canvas : Infinity,
+                                        tuckedOffset: tuckedPose?.numberOfItems ? tuckedPose.getItem(0).matrix.f * unit : 0,
                                         width: Math.max(48, b.width),
                                         crown: e.clientY - b.top < b.height * 0.36,
                                         mode: 'press',
@@ -1020,6 +1341,16 @@ export default function Stage({state: saved}: {state: PetState}) {
                                         reversals: 0,
                                     };
                                     const press = touch.current;
+                                    // WebView can merge several samples into a later pointermove.
+                                    // Listen only on the captured button during this touch.
+                                    if(e.pointerType==='touch' && 'onpointerrawupdate' in window){
+                                        const raw=(event:Event)=>move(event as PointerEvent,button);
+                                        button.addEventListener('pointerrawupdate',raw,{passive:true});
+                                        press.stopRaw=()=>{
+                                            button.removeEventListener('pointerrawupdate',raw);
+                                            if(press.moveFrame!==undefined)cancelAnimationFrame(press.moveFrame);
+                                        };
+                                    }
                                     if (!docked) {
                                         holdTimer.current = window.setTimeout(() => {
                                             if (touch.current !== press || press.mode !== 'press') return;
@@ -1028,59 +1359,14 @@ export default function Stage({state: saved}: {state: PetState}) {
                                     }
                                     e.currentTarget.setPointerCapture(e.pointerId);
                                 }}
-                                onPointerMove={e => {
-                                    const t = touch.current;
-                                    if (!area.current || t?.pointer !== e.pointerId || t.mode === 'menu' || t.mode === 'cancelled') return;
-                                    const dx = e.clientX - t.x;
-                                    const dy = e.clientY - t.y;
-                                    const absX = Math.abs(dx);
-                                    const absY = Math.abs(dy);
-
-                                    const distance=Math.hypot(dx,dy);
-                                    const starting = t.mode === 'press' && distance > (t.dock ? DOCK_DRAG_SLOP : 7);
-                                    if (starting) {
-                                        cancelHold();
-                                        if (keyboard && !t.dock) { t.mode = 'cancelled'; return; }
-                                        const gentleCrownStroke = !t.dock && t.crown && absX > absY * 1.6 && absX <= t.width * 0.48 && absY <= 14;
-                                        t.mode = gentleCrownStroke ? 'pet' : 'lift';
-                                        setMenu('');
-                                        if (t.mode === 'lift') {
-                                            clear();
-                                            setReply(false);
-                                            setLine({charId: char.id, charName: char.name, text: localReaction(latest.current.state,char.id, 'lift')});
-                                        }
-                                        setAction(prev => ({id: char.id, motion: t.mode, seq: prev.seq + 1, snack: null}));
-                                    } else if (t.mode === 'pet' && (absX > t.width * 0.52 || absY > 15)) {
-                                        // Upgrade seamlessly from head-pat to drag when user pulls further away!
-                                        t.mode = 'lift';
-                                        clear();
-                                        setReply(false);
-                                        setLine({charId: char.id, charName: char.name, text: localReaction(latest.current.state,char.id, 'lift')});
-                                        setAction(prev => ({id: char.id, motion: 'lift', seq: prev.seq + 1, snack: null}));
-                                    }
-
-                                    if (t.mode === 'lift') {
-                                        const stepDelta = e.clientX - t.lastX;
-                                        if (Math.abs(stepDelta) > 12) {
-                                            const dir = Math.sign(stepDelta);
-                                            if (t.dir !== 0 && dir !== t.dir) t.reversals += 1;
-                                            t.dir = dir;
-                                            t.lastX = e.clientX;
-                                        }
-                                        const next=dragPosition(t,e,starting);
-                                        const prev=t.preview?.point;
-                                        const actor=e.currentTarget.parentElement!;
-                                        t.preview={actor,point:next};
-                                        if(drag?.id===t.id)moveLiftedPet(t.preview,drag,t.spanX,t.spanY,prev);
-                                        if(!prev)setDrag(next);
-                                    }
-                                }}
+                                onPointerMove={e=>move(e,e.currentTarget)}
                                 onPointerUp={e => {
                                     const t = touch.current;
                                     if (t?.pointer !== e.pointerId) return;
-                                    cancelHold(); touch.current = null;
+                                    cancelHold(); t.stopRaw?.(); touch.current = null;
+                                    if(!t.lifted)clearEarlyMove(t.preview);
                                     // A fast swipe can deliver its only significant movement on pointerup.
-                                    if (t.mode === 'press' && t.dock && Math.hypot(e.clientX - t.x, e.clientY - t.y) > DOCK_DRAG_SLOP) {
+                                    if (t.mode === 'press' && (t.dock || !keyboard || inChat) && Math.hypot(e.clientX - t.x, e.clientY - t.y) > DRAG_SLOP) {
                                         t.mode = 'lift';
                                     }
                                     if (t.mode === 'press' && t.dock) {
@@ -1123,8 +1409,7 @@ export default function Stage({state: saved}: {state: PetState}) {
                                             reveal.current=revealActor(e.currentTarget.parentElement!,t.revealOffset);
                                         }
                                         void changePets(s => {
-                                            Object.assign(s.pets[char.id], {x: finalX, y: finalY});
-                                            s.peek = shouldPeek;
+                                            Object.assign(s.pets[char.id], {x: finalX, y: finalY, peek: shouldPeek});
                                         }).catch(err => {
                                             setDrops(prev=>prev.filter(item=>item!==drop));
                                             os.addToast(err.message, 'error');
@@ -1138,7 +1423,9 @@ export default function Stage({state: saved}: {state: PetState}) {
                                             setLine(null);playMotion(char.id,'hang',null,5400);
                                         } else {
                                             react(char, localReaction(latest.current.state,char.id, 'release'), 'release' as Motion);
-                                            playMotion(char.id, 'release', null, 1800);
+                                            // The vector player reports its own landing. A second timer
+                                            // would replay idle after the authored motion already ended.
+                                            playMotion(char.id, 'release', null, segmentedProject(char) ? null : 1800);
                                         }
                                     } else {
                                         setDrag(null);
@@ -1161,6 +1448,7 @@ export default function Stage({state: saved}: {state: PetState}) {
                                     <PetFigure
                                         char={char}
                                         animate={os.activeApp!==AppID.DesktopPet}
+                                        prepareDrag={!locked && docked && !explicit}
                                         liveOnly
                                         showEffects={!locked && !docked}
                                         onPoseReady={ledge ? alignPose : undefined}
@@ -1184,9 +1472,19 @@ export default function Stage({state: saved}: {state: PetState}) {
 
             {performance && <PetEnsemble performance={performance} unit={drawingUnit(scalePx)} onEnd={()=>setPerformance(null)}
                 onFailure={()=>{setPerformance(null);os.addToast('同台造型暂时无法载入','error');}}/>}
-            {!locked && selected && <div ref={menuRef}><PetCardMenu key={selected.id} state={state} char={selected} anchor={menuAnchor.current}
+            {!locked && shotChar && shot && <PetScreenshotDialog key={shot.id+'-'+shot.expires}
+                char={shotChar} source={shot.source} expires={shot.expires} busy={busy}
+                vision={!!os.apiConfig.visionApi?.enabled} onDismiss={()=>setShot(undefined)}
+                onChat={()=>{setShot(undefined);openPetChat(os,shot.id);}}
+                onShare={(image,signal)=>sharePetScreenshot(shot.id,{image},()=>shotContext.current,signal)}/>}
+            {!locked && selected && <div ref={menuRef}><PetCardMenu key={selected.id} state={state} char={characters.find(c=>c.id===selected.id) ?? selected} anchor={menuAnchor.current} target={menuTarget}
                 onClose={()=>setMenu('')} onRun={mode=>void run(selected,mode)} busy={busy}
-                onHide={()=>{act(s=>{s.peek=!s.peek;});setMenu('');}}
+                onHide={()=>{
+                    act(s=>{const pet=s.pets[selected.id];pet.peek=!pet.peek;});
+                    if(line?.charId===selected.id)setLine(null);
+                    if(action.id===selected.id)finishMotion();
+                    setMenu('');
+                }}
                 onChat={()=>{openPetChat(os,selected.id);setMenu('');}}
                 onEat={i=>{react(selected,localReaction(latest.current.state,selected.id,'snack'),'eat',i);setMenu('');}}>
                         <div className="pet-menu-scale" role="group" aria-label="桌宠大小快捷调节">

@@ -1,3 +1,4 @@
+import {artworkLayers} from './customArtwork.js';
 import {noseStyles} from './drawnFinishes.js';
 import {defaultInk,defaultNose,svg,drawPiece,repaintHairPiece,hairPieceColor,hairShape,isHair,isExtra,hairGroup,pose,imageLayer,hairLightStyles,hairLightPaint,styleHairLightImage} from './geometry.js';
 import {drawEyes,eyePart,eyelidColor,throughLid} from './eyes.js';
@@ -125,32 +126,34 @@ function outlinePlanes(content,enabled,styles){
 
 // Reuse the live head-space layers so a blink, a gaze change or a swinging
 // fringe also updates the overlap. The uncovered eye keeps its original alpha.
-function showEyesThroughFringe(content,previousHair){
+function showEyesThroughHair(content,previousHair){
   const eyes=content.querySelector('#studio-eyes,[data-artwork="eyes"]')?.parentNode;
   const fringe=content.querySelector('#studio-fronthair,[data-artwork="fronthair"]')?.parentNode;
-  if(!eyes || !fringe)return;
-  eyes.id ||= 'eyes-source';
-  fringe.id ||= 'fringe-source';
-  const overlay=svg('g',{'data-eyes-over-hair':'','pointer-events':'none','aria-hidden':'true',opacity:0.4});
-  const bounds={x:-472,y:-472,width:1416,height:1416};
-  const mask=svg('mask',{id:'eye-fringe-mask',maskUnits:'userSpaceOnUse',...bounds,style:'mask-type:alpha'});
-  const bangs=svg('use',{href:'#'+fringe.id});
-  mask.append(bangs);
-  overlay.append(mask);
-  // Only the fringe is see-through. Cut the moving side locks out of the
-  // reflected eye too, including transparent gaps in uploaded artwork.
   const locks=content.querySelector('#studio-earhair,[data-artwork="earhair"]')?.parentNode;
-  if(locks){
-    locks.id ||= 'earhair-source';
+  if(!eyes || (!fringe && (previousHair || !locks)))return;
+  eyes.id ||= 'eyes-source';
+  if(fringe)fringe.id ||= 'fringe-source';
+  if(locks)locks.id ||= 'earhair-source';
+  const overlay=svg('g',{'data-eyes-over-hair':'','pointer-events':'none','aria-hidden':'true'});
+  // The default mask region follows the eyes' bounds, including blinks and turns.
+  const mask=svg('mask',{id:'eye-fringe-mask',style:'mask-type:alpha'});
+  // Union the complete moving hair groups before applying opacity, including
+  // extra pieces and artwork. Overlaps must only receive one copy of the face.
+  if(locks && !previousHair)mask.append(svg('use',{href:'#'+locks.id}));
+  if(fringe)mask.append(svg('use',{href:'#'+fringe.id}));
+  overlay.append(mask);
+  // v18 kept the side locks opaque, even underneath the fringe.
+  if(locks && previousHair){
+    const bounds={x:-472,y:-472,width:1416,height:1416};
     const clear=svg('mask',{id:'eye-earhair-clear',maskUnits:'userSpaceOnUse',...bounds,style:'mask-type:luminance'});
     clear.append(svg('rect',{...bounds,fill:'white'}),svg('use',{href:'#'+locks.id,style:'filter:brightness(0)'}));
-    bangs.setAttribute('mask','url(#'+clear.id+')');
+    mask.firstElementChild.setAttribute('mask','url(#'+clear.id+')');
     overlay.append(clear);
   }
   // v18 saved looks only showed eyes. Keep transient blush below the fringe.
   const style='--eye-extras:none;--through-lid:'+throughLid+(previousHair?';--through-brow:none':'');
-  overlay.append(svg('use',{href:'#'+eyes.id,mask:'url(#'+mask.id+')',style}));
-  fringe.after(overlay);
+  overlay.append(svg('use',{href:'#'+eyes.id,opacity:0.4,mask:'url(#'+mask.id+')',style}));
+  (fringe || locks).after(overlay);
 }
 
 export const noseTransform=({x,y})=>'translate('+x+' '+y+')';
@@ -199,10 +202,10 @@ export function createPetScene({project,catalog,figureData,category,eyeStep,piec
     const [x,y,r,b]=art.bounds;
     return svg('image',{x,y,width:r-x,height:b-y,href:art.png,transform:new DOMMatrix(art.mount).toString()});
   }
-  function applyUploadedHairLight(layer,art,cat){
+  function applyUploadedHairLight(layer,images,cat){
     if(!project.hairHighlights)return;
     const id='uploaded-hair-mask-'+cat,mask=svg('mask',{id,maskUnits:'userSpaceOnUse',x:-472,y:-472,width:1416,height:1416,style:'mask-type:alpha'});
-    mask.append(artImage(art));
+    for(const image of images)mask.append(image.cloneNode(false));
     const style=project.hairShineStyle;
     const highlight=style==='custom'?svg('use',{href:'#studio-custom-hair-light'}):svg('path',{d:(hairLightStyles[style] || hairLightStyles.band).path,...hairLightPaint(project)});
     highlight.setAttribute('mask','url(#'+id+')');highlight.setAttribute('data-hair-shine','');layer.append(mask,highlight);
@@ -265,8 +268,13 @@ export function createPetScene({project,catalog,figureData,category,eyeStep,piec
       if(art){
         const layer=svg('g',{'data-artwork':cat,'data-category':cat});
         if(cat==='skin'){layer.dataset.figure='body';layer.dataset.piece='body';}
-        layer.append(artImage(art));
-        if(isHair(cat))applyUploadedHairLight(layer,art,cat);
+        const images=artworkLayers(project.artwork[cat]).map(item=>{
+          const image=artImage(item);
+          if(item===art)image.dataset.artTarget='';
+          return image;
+        });
+        layer.append(...images);
+        if(isHair(cat))applyUploadedHairLight(layer,images,cat);
         content.append(layer);continue;
       }
       if (cat === 'mouth') {
@@ -302,7 +310,8 @@ export function createPetScene({project,catalog,figureData,category,eyeStep,piec
         preparedParts ??= fit();
         const body=drawFigure(figureData,project.figure,scope==='piece' && category==='skin'?figureUI.selected():null,'body',undefined,preparedParts,dressed);
         if(project.hairBase && !template && scope==='all'){
-          body.querySelector('[data-figure-part$=":head"]')?.append(hairBaseLayer(project.hairColor));
+          const face=body.querySelector('[data-figure-part$=":head"] > path');
+          if(face)face.parentNode.append(hairBaseLayer(project.hairColor,face.getAttribute('d'),'studio-hairline'));
         }
         content.append(body);
         continue;
@@ -358,7 +367,7 @@ export function createPetScene({project,catalog,figureData,category,eyeStep,piec
     }
     if(!template)outlinePlanes(content,project.groupOutlines,project.outlineStyles);
     if(scope==='all' && !template && !figureData?.legacyLook && project.eyesOverHair!==false && !project.hideFace){
-      if(!figureData?.previousHair || !project.hiddenFeatures?.eyes)showEyesThroughFringe(content,figureData?.previousHair);
+      if(!figureData?.previousHair || !project.hiddenFeatures?.eyes)showEyesThroughHair(content,figureData?.previousHair);
     }
     return content;
   }

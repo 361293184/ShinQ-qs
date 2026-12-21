@@ -64,6 +64,42 @@ try{
     };
 
     await open();
+    // Actions share one outfit cell, leaving the whole filter rail available.
+    await slot('looks');
+    const actions=page.locator('#figureLibrary .look-gallery > .look-actions:first-child');
+    assert.ok(await actions.evaluate(el=>{
+      const gallery=el.parentElement.getBoundingClientRect();
+      const filters=el.closest('.looks-library').querySelector('.look-filters').getBoundingClientRect();
+      const card=el.nextElementSibling.getBoundingClientRect(),bounds=el.getBoundingClientRect();
+      return Math.abs(filters.width-gallery.width)<2 && filters.height<=48 &&
+        Math.abs(card.width-bounds.width)<2 && Math.abs(card.height-bounds.height)<2 &&
+        [...el.querySelectorAll('button')].every(b=>b.clientHeight>=44 && b.scrollWidth===b.clientWidth);
+    }));
+    await click(actions.locator('.random-look'));
+    await click(actions.locator('.clear-all-clothes'));
+    assert.deepEqual((await save()).figure.clothes,{});
+    await slot('headwear');
+    const filter=key=>click(page.locator('[data-wardrobe-view="'+key+'"]'));
+    for(const [key,ids] of [['bands',[114,269]],['hats',[29,295]],['ears',[119,270,271,272]],['ornaments',[35,268]],['audio',[38,101]]]){
+      await filter(key);
+      const shown=await page.locator('.wardrobe-gallery [data-garment]').evaluateAll(list=>list.map(b=>b.dataset.garment));
+      for(const id of ids)assert.ok(shown.includes('cloth-'+id),key+' includes '+id);
+      assert.equal(shown.includes('cloth-29'),key==='hats');
+    }
+    await filter('sets');
+    await click(page.getByRole('button',{name:'套用猫耳蕾丝女仆箍'}));
+    assert.deepEqual((await save()).figure.clothes.headwear,['cloth-30','cloth-119']);
+    await filter('items');
+    await click(page.locator('[data-garment-action=clear]'));
+    await slot('collar');
+    assert.equal(await page.locator('[data-garment=cloth-233]').count(),0);
+    await item(10);
+    await slot('outer');await item(233);
+    assert.deepEqual((await save()).figure.clothes.collar,['cloth-10','cloth-233']);
+    await click(page.locator('[data-garment-action=clear]'));
+    assert.equal((await save()).figure.clothes.collar,'cloth-10');
+    await slot('looks');
+    await click(actions.locator('.clear-all-clothes'));
     await slot('collar');
     await check(false);
     await click(single);
@@ -312,11 +348,12 @@ try{
     const initial=await page.evaluate(()=>{
       const select=label=>[...document.querySelectorAll('#categories button')].find(b=>b.textContent===label).click();
       select('组合');select('前发');select('组合');
-      return [document.querySelectorAll('#styles button').length,document.querySelectorAll('#styles button > svg').length];
+      const styles='#styles button:not(.artwork-add-card)';
+      return [document.querySelectorAll(styles).length,document.querySelectorAll(styles+' > svg').length];
     });
     assert.equal(initial[0],36);
-    assert.ok(initial[1]>0 && initial[1]<36);
-    const lastStyle=page.locator('#styles > button').last();
+    assert.ok(initial[1]>0 && initial[1]<initial[0]);
+    const lastStyle=page.locator('#styles > button:not(.artwork-add-card)').last();
     const checkLast=async()=>{
       await lastStyle.scrollIntoViewIfNeeded();
       await lastStyle.locator('svg').waitFor({state:'visible'});
@@ -330,9 +367,56 @@ try{
     assert.equal(await lastStyle.getAttribute('aria-pressed'),'true');
     await click(page.locator('#sections').getByText('衣服'));
     await slot('looks');
-    const lastOutfit=page.locator('#figureLibrary .look-gallery button').last();
+    const lastOutfit=page.locator('#figureLibrary .look-gallery .outfit-preset').last();
     await lastOutfit.scrollIntoViewIfNeeded();
     await lastOutfit.locator('img[src]').waitFor({state:'attached'});
+
+    // A preset stays the colour target across the adjust tab until we pick a piece.
+    await click(page.getByRole('button',{name:'套用晴港水手服',exact:true}));
+    const sailor=(await save()).figure;
+    await workspace('adjust');
+    await workspace('color');
+    const rail=page.locator(mobile?'#mobileColors .paint-pieces':'#figurePanel > .figure-parts');
+    const whole=rail.getByText(mobile?'整套':'整套配色',{exact:true});
+    const swatch=hex=>click(page.locator(mobile?'#mobileColors > .paint-swatches [data-color="'+hex+'"]':'#figurePanel [data-quick-color="'+hex+'"]'));
+    assert.equal(await whole.getAttribute('aria-pressed'),'true');
+    await swatch('#ceb8f0');
+    const lavender=(await save()).figure;
+    for(const key of ['cloth-25:whole','cloth-27:left','cloth-27:right'])assert.equal(lavender.edits[key].color,'#ceb8f0');
+    for(const key of ['cloth-26:whole','cloth-28:whole','cloth-21:left','cloth-19:right'])assert.notEqual(lavender.edits[key].color,sailor.edits[key].color);
+    assert.equal(lavender.edits['cloth-27:left'].regionColors.cuff,lavender.edits['cloth-26:whole'].color);
+    await click(page.locator('#undo'));assert.deepEqual((await save()).figure,sailor);
+    await click(page.locator('#redo'));assert.deepEqual((await save()).figure,lavender);
+    await click(rail.getByText('晴港短褶裙',{exact:true}));
+    await swatch('#f7a8c4');
+    const skirt=(await save()).figure;
+    assert.equal(skirt.edits['cloth-28:whole'].color,'#f7a8c4');
+    assert.deepEqual(skirt.edits['cloth-25:whole'],lavender.edits['cloth-25:whole']);
+    await click(whole);
+    await swatch('#9fe3d2');
+    const dyed=await save();
+    assert.equal(dyed.figure.edits['cloth-25:whole'].color,'#9fe3d2');
+    assert.notEqual(dyed.figure.edits['cloth-28:whole'].color,'#f7a8c4');
+    await page.locator('#open').setInputFiles({name:'outfit.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(dyed))});
+    await page.waitForFunction(()=>document.querySelector('#status').textContent==='已打开作品');
+    assert.deepEqual((await save()).figure.edits,dyed.figure.edits);
+
+    await page.goto('about:blank');
+    await open('?body=01#hair');
+    await click(page.locator('#categories').getByText('耳发',{exact:true}));
+    await click(page.locator('#styleMode [data-mode=add]'));
+    for(const id of ['earhair_03','earhair_05'])await click(page.locator('#styles [data-style="'+id+'"]'));
+    await click(page.locator('#sections').getByText('五官'));
+    await step('整合');
+    await click(page.locator('#styles [aria-label="整合 浅笑"]'));
+    const overlay=page.locator('#stage [data-eyes-over-hair]');
+    assert.equal(await overlay.count(),1);
+    assert.equal(await overlay.locator('mask > use').count(),2);
+    assert.ok(await page.locator('#stage #studio-earhair [data-piece^="extra-"]').count()>=2);
+    await click(page.locator('#eyeOverlay'));
+    assert.equal(await overlay.count(),0);
+    await click(page.locator('#eyeOverlay'));
+    assert.equal(await overlay.locator(':scope > use').getAttribute('opacity'),'0.4');
 
     // Compare the live incremental paint with a fresh scene from the same
     // model. No repeated construction of body, paths, masks or filters.
