@@ -1,4 +1,5 @@
 import ContractCardMessage from './ContractCardMessage';
+import { MessageReplyQuote } from './MessageReplyQuote';
 import { renderContent } from './renderChatText';
 import { ChatLocationPin } from './ChatLocationPin';
 import { SullyHelpCard } from './SullyHelpCard';
@@ -2333,7 +2334,7 @@ const MessageItem = React.memo(({
         // HTML 番外：转发的是完整 HTML（存 metadata），聊天里渲染成缩小预览图（沙盒 iframe 禁脚本）
         if (fw.format === 'html' && fw.content) {
             return commonLayout(
-                <div className="w-60 overflow-hidden rounded-2xl border border-[#3a2f55]/70 shadow-[0_8px_28px_rgba(0,0,0,0.45)] select-none bg-white">
+                <div className="sully-chat-card-face w-60 overflow-hidden rounded-2xl border border-[#3a2f55]/70 shadow-[0_8px_28px_rgba(0,0,0,0.45)] select-none bg-white">
                     <div className="flex items-center justify-between px-3 py-1.5 bg-[#12101d]">
                         <span className="text-[9px] italic font-extrabold tracking-wider text-[#f5c86b]">拾光 · 番外（{HTML_TYPE_LABELS[((fw.htmlType as string) || 'custom') as keyof typeof HTML_TYPE_LABELS]}）</span>
                         <span className="text-[9px] italic text-[#c8bbd6]/70">{who || ''}</span>
@@ -2354,7 +2355,7 @@ const MessageItem = React.memo(({
         // 方正几何感字体：英数 Nunito + 中文 Noto Sans SC（均已在 index.html 引入），斜体 italic 走 Nunito italic
         const SQUARE = '"Nunito", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
         return commonLayout(
-            <div className="w-60 overflow-hidden rounded-2xl bg-[#12101d] border border-[#3a2f55]/70 shadow-[0_8px_28px_rgba(0,0,0,0.45)] select-none">
+            <div className="sully-chat-card-face w-60 overflow-hidden rounded-2xl bg-[#12101d] border border-[#3a2f55]/70 shadow-[0_8px_28px_rgba(0,0,0,0.45)] select-none">
                 {/* 上下布局：上方黑金封面标题条 + 下方摘要区，整体压扁成横版长方形 */}
                 {/* 封面标题条：高度更扁，左侧发光羽 + 斜体大字标题 + 右上角色名 */}
                 <div className="relative h-16 bg-gradient-to-br from-[#0c0a14] via-[#1a0f1c] to-[#2a1530] overflow-hidden flex items-center">
@@ -2424,7 +2425,7 @@ const MessageItem = React.memo(({
                 <button
                     type="button"
                     onClick={() => setOpenLetter(letter)}
-                    className="w-60 cursor-pointer select-none overflow-hidden rounded-2xl text-left shadow-[0_8px_28px_rgba(0,0,0,0.28)] transition-transform active:scale-[0.98]"
+                    className="sully-chat-card-face w-60 cursor-pointer select-none overflow-hidden rounded-2xl text-left shadow-[0_8px_28px_rgba(0,0,0,0.28)] transition-transform active:scale-[0.98]"
                     style={{ background: theme.paper, border: `1px solid ${theme.stamp}44` }}
                 >
                     {/* 顶栏：来信 + 日期 */}
@@ -2478,7 +2479,7 @@ const MessageItem = React.memo(({
                 <button
                     type="button"
                     onClick={() => setOpenReply({ text: replyBody, occasion: meta.occasion || '', paperTheme: meta.paperTheme })}
-                    className="w-60 cursor-pointer select-none overflow-hidden rounded-2xl text-left shadow-[0_6px_22px_rgba(0,0,0,0.18)] transition-transform active:scale-[0.98]"
+                    className="sully-chat-card-face w-60 cursor-pointer select-none overflow-hidden rounded-2xl text-left shadow-[0_6px_22px_rgba(0,0,0,0.18)] transition-transform active:scale-[0.98]"
                     style={{ background: '#FFFFFF', border: `1.5px dashed ${theme.stamp}66` }}
                 >
                     {/* 顶栏：与来信卡片对称，浅底 + 虚线区分 */}
@@ -3348,7 +3349,7 @@ const MessageItem = React.memo(({
         const lng: number | undefined = md.lng;
         const isReal = md.source === 'real' && lat != null && lng != null;
         const card = (
-            <div className="w-56 rounded-2xl overflow-hidden border border-slate-200 bg-white shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
+            <div className="sully-chat-card-face w-56 rounded-2xl overflow-hidden border border-slate-200 bg-white shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
                 {/* 顶栏：定位图标 + 来源 */}
                 <div className="flex items-center justify-between px-3 pt-2.5">
                     <span className="flex items-center gap-1 text-[10px] font-bold text-amber-600">
@@ -3941,7 +3942,7 @@ const MessageItem = React.memo(({
     // 语音文字（转文字面板 / 语音条预览）显示前：先洗 MiniMax 标记，再洗鱼声情绪 cue，
     // 两家服务商的演出标记都不会漏给用户看。
     // 旧数据里口播文本可能混着整块字幕（字幕曾写进语音标签里），字幕另有一行显示，这里剥掉。
-    const cleanVoiceText = (t?: string | null) => stripFishCuesForDisplay(cleanVoiceMarkupForDisplay((t ?? '').replace(/<字幕>[\s\S]*?<\/字幕>/g, '')));
+    const cleanVoiceText = (t?: string | null) => stripFishCuesForDisplay(cleanVoiceMarkupForDisplay((t ?? '').replace(/<字幕>[\s\S]*?<\/字幕>/g, '')), { englishDirections: true });
 
     // 引用快照原样存着 %%BILINGUAL%% 等原始标记（双语消息），预览前先清洗
     const replyPreview = m.replyTo ? buildReplySnapshotContent({ content: stripJunk(m.replyTo.content) }) : '';
@@ -4235,10 +4236,7 @@ const MessageItem = React.memo(({
 
             {/* Layer 3: Reply/Quote Block */}
             {m.replyTo && (
-                <div className="relative z-10 mb-1 text-[10px] bg-black/5 p-1.5 rounded-md border-l-2 border-current opacity-60 flex flex-col gap-0.5 max-w-full overflow-hidden">
-                    <span className="font-bold opacity-90 truncate">{m.replyTo.name}</span>
-                    <span className="truncate italic">"{replyPreview.length > 10 ? replyPreview.slice(0, 10) + '...' : replyPreview}"</span>
-                </div>
+                <MessageReplyQuote name={m.replyTo.name} text={replyPreview.length > 10 ? replyPreview.slice(0, 10) + '...' : replyPreview} />
             )}
 
             {/* Layer 4: Text Content — shown when there's visible text after stripping voice tags */}

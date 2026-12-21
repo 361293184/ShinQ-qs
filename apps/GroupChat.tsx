@@ -1,4 +1,5 @@
 import ChatRecordManager from '../components/chat/ChatRecordManager';
+import { MessageReplyQuote } from '../components/chat/MessageReplyQuote';
 import { putImageBlobDeduped } from '../utils/blobRef';
 import { useChatNotificationSound } from '../hooks/useChatNotificationSound';
 import ChatRuntimeStyle from '../components/chat/ChatRuntimeStyle';
@@ -49,9 +50,10 @@ import { UsersThree, Money, GearSix, Image as ImageIcon, ArrowsClockwise, PaintB
 import '../components/chat/ChatDecorationPanel.css';
 import ChatHeaderShell from '../components/chat/ChatHeaderShell';
 import ChatInputArea from '../components/chat/ChatInputArea';
+import AlbumPhotoPicker from '../components/chat/AlbumPhotoPicker';
 import { useConfirmDialog } from '../hooks/useConfirmDialog';
 import { claimLargeImageRoundNotice, LARGE_IMAGE_ROUND_NOTICE } from '../utils/chatImageBudget';
-import { loadChatInputPreferences, saveChatInputPreferences } from '../utils/chatInputPreferences';
+import { loadChatInputPreferences, saveGroupChatInputPreferences } from '../utils/chatInputPreferences';
 import ChatInputSettings from '../components/chat/ChatInputSettings';
 import ChatSettingsSection from '../components/chat/ChatSettingsSection';
 import TransferAmountInput from '../components/chat/TransferAmountInput';
@@ -482,12 +484,7 @@ const GroupMessageItem = React.memo(({
                             />
                         )}
                         {msg.replyTo && (
-                            <div className="relative z-10 mb-1 text-[10px] bg-black/5 p-1.5 rounded-md border-l-2 border-current opacity-60 flex flex-col gap-0.5 max-w-full overflow-hidden">
-                                <span className="font-bold opacity-90 truncate">{msg.replyTo.name}</span>
-                                {/* 历史快照里可能原样存着令牌 / data: / 图床 URL，直接截 10 个字
-                                    就成了气泡里一串 `blobref:b_`；交给写入端同一个快照函数换占位符 */}
-                                <span className="truncate italic">"{buildReplySnapshotContent({ content: msg.replyTo.content })}"</span>
-                            </div>
+                            <MessageReplyQuote name={msg.replyTo.name} text={buildReplySnapshotContent({ content: msg.replyTo.content })} />
                         )}
                         <div className="relative z-10 select-text" style={{ color: styleConfig.textColor }}>{msg.content}</div>
                     </div>
@@ -973,8 +970,7 @@ const GroupChat: React.FC = () => {
         };
         // 走 context 的 updateGroup：同步内存 groups + DB，避免退出后读回旧值
         await updateGroup(activeGroup.id, updates);
-        saveChatInputPreferences(settingsInputPreferences);
-        setInputPreferences(settingsInputPreferences);
+        setInputPreferences(saveGroupChatInputPreferences(settingsInputPreferences));
         setActiveGroup({ ...activeGroup, ...updates });
         setModalType('none');
         addToast('群信息已更新', 'success');
@@ -1195,14 +1191,11 @@ const GroupChat: React.FC = () => {
         }
     };
 
-    const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (e.target) e.target.value = '';
-        if (!file) return;
-        // 同一个按钮两个用途：先认类型再分流。视频绝不能被塞进 processImage 的 canvas。
+    /** 相册入口：图和视频共用一个按钮，先认类型再分流（视频绝不能被塞进 processImage 的 canvas）。 */
+    const handleMediaSelect = async (file: File, original = false) => {
         const { isVideo } = await classifyVideoFile(file);
         if (isVideo) await handleVideoFile(file);
-        else await handleImageFile(file);
+        else await handleImageFile(file, original);
     };
 
     // --- Logic: 红包 2.0 ---
@@ -1881,6 +1874,10 @@ ${memberTimeline || '(暂无互动记录)'}
     });
 
     // 顶栏颜色的全部来源变了才换新令牌，ChatHeaderShell 借它重新实测状态栏字色
+    const groupFineTuneCss = useMemo(() => {
+        const ownWhitebox = (osTheme.chatAvatarLayoutManual || osTheme.chatTimestampLayoutManual) && stripWhiteboxSoundDirective(activeGroup?.chromeCustomCss).trim();
+        return buildChatFineTuneCss(ownWhitebox ? {...osTheme, chatAvatarLayoutManual:false, chatTimestampLayoutManual:false} : osTheme);
+    }, [osTheme, activeGroup?.chromeCustomCss]);
     const headerToneProbeKey = useMemo(() => ({}), [osTheme, activeGroup?.chromeCustomCss, groupBubbleCustomCss]);
 
     if (view === 'list') {
@@ -1988,7 +1985,6 @@ ${memberTimeline || '(暂无互动记录)'}
                     backgroundImage: 'radial-gradient(circle at 15% 20%, rgba(59,130,246,0.18), transparent 28%), radial-gradient(circle at 85% 15%, rgba(244,114,182,0.18), transparent 24%), radial-gradient(circle at 60% 75%, rgba(45,212,191,0.18), transparent 26%)',
                 }
                 : { backgroundImage: 'none' };
-    const groupFineTuneCss = buildChatFineTuneCss(osTheme);
     const dayStarts = computeTimeSegmentStarts(displayMessages, true);
     const timeSegmentStarts = osTheme.chatTimestampPosition === 'top_center' ? computeTimeSegmentStarts(displayMessages) : dayStarts;
     const finalGroupRootClass = acnh
@@ -2185,7 +2181,7 @@ ${memberTimeline || '(暂无互动记录)'}
 
             {/* 输入区 — 复用私聊 ChatInputArea（输入/表情面板/多选删除随 OS 外观设置），
                 actions 面板整体替换为群聊自己的 4 格 */}
-            <input type="file" ref={fileInputRef} className="hidden" accept="image/*" onChange={handleImageUpload} />
+            <AlbumPhotoPicker inputRef={fileInputRef} onImageSelect={handleMediaSelect} videoEnabled />
             <ChatInputArea
                 input={input}
                 setInput={setInput}
@@ -2210,7 +2206,8 @@ ${memberTimeline || '(暂无互动记录)'}
                 categories={categories}
                 activeCategory={activeEmojiCategory}
                 onPanelAction={handlePanelAction}
-                onImageSelect={handleImageFile}
+                onImageSelect={handleMediaSelect}
+                videoEnabled
                 isSummarizing={isSummarizing}
                 onReroll={handleReroll}
                 canReroll={canReroll}
@@ -2226,7 +2223,6 @@ ${memberTimeline || '(暂无互动记录)'}
                             </div>
                             <span className="text-xs font-bold">相册</span>
                         </button>
-                        <input type="file" ref={fileInputRef} className="hidden" accept="image/*,video/*" onChange={handleImageUpload} />
 
                         <button onClick={() => { setModalType('transfer'); setShowPanel('none'); trackEvent('打开发红包面板'); }} className="flex flex-col items-center gap-2 active:scale-95 transition-transform text-slate-600">
                             <div className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-sm border bg-orange-50 text-orange-400 border-orange-100">

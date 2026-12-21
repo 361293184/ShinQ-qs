@@ -10,7 +10,7 @@ import {AppID, type Message, type BankTransaction} from '../types';
 import {DB} from './db';
 import {makeWorkshopPreset} from './decorationWorkshop';
 import {shareOrDownloadFile} from './shareExport';
-import {saveLibraryDecoration} from './decorationLibrary';
+import {saveLibraryDecorationWithList} from './decorationLibrary';
 
 const os = vi.hoisted(() => ({theme:{},apiConfig:{},characters:[{id:'date-ui',name:'示例角色',avatar:''}],characterGroups:[],groups:[],activeCharacterId:'date-ui',setActiveCharacterId:vi.fn(),userProfile:{name:'我'},virtualTime:{hours:10,minutes:0},registerBackHandler:()=>()=>{},addToast:vi.fn(),updateCharacter:vi.fn(),updateUserProfile:vi.fn(),closeApp:vi.fn(),openApp:vi.fn(),consumeDateAutoStart:vi.fn(),suspendedDate:null,suspendDate:vi.fn(),takeSuspendedDate:()=>null}));
 vi.mock('../context/OSContext',()=>({useOS:()=>os}));
@@ -19,7 +19,7 @@ vi.mock('../components/date/DateSettings',()=>({default:()=>React.createElement(
 vi.mock('../components/date/story/StoryTheater',()=>({default:()=>null}));
 vi.mock('../components/share/BeautyPresetPreview',()=>({default:()=>null}));
 vi.mock('./shareExport',()=>({shareOrDownloadFile:vi.fn(async()=> 'downloaded')}));
-vi.mock('./decorationLibrary',async importOriginal=>({...await importOriginal<any>(),saveLibraryDecoration:vi.fn(async()=>{})}));
+vi.mock('./decorationLibrary',async importOriginal=>({...await importOriginal<any>(),saveLibraryDecorationWithList:vi.fn(async()=>({item:{_libraryId:'saved-id'},list:[]}))}));
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
 let host:HTMLDivElement, root:Root;
 beforeEach(()=>{host=document.createElement('div');document.body.append(host);root=createRoot(host);vi.clearAllMocks();});
@@ -80,8 +80,8 @@ it('ledger all-history and month views separate income and export their actual s
  const txs:BankTransaction[]=[{id:'old',amount:12.35,note:'去年午餐',category:'food',dateStr:'2025-01-02',timestamp:1},{id:'new',amount:3000,type:'income',note:'稿费',category:'general',dateStr:'2026-10-27',timestamp:2}];
  vi.spyOn(DB,'getAllTransactions').mockResolvedValue(txs);
  await act(async()=>root.render(React.createElement(BankAnalytics,{transactions:txs,goals:[],currency:'¥',onDeleteTx:()=>{}})));
- await click('📒全部'); expect(host.textContent).toContain('收入 ¥3000 · 结余 ¥2987.65');
- await click('📅按月');await change(host.querySelector('input[type="month"]')!,'2025-01');
+ await click('全部'); expect(host.textContent).toContain('收入 ¥3000 · 结余 ¥2987.65');
+ await click('按月');await change(host.querySelector('input[type="month"]')!,'2025-01');
  expect(host.textContent).toContain('去年午餐');expect(host.textContent).not.toContain('稿费');
  await click('导出当前范围 CSV');
  expect(vi.mocked(shareOrDownloadFile).mock.calls.at(-1)![0].content).not.toContain('稿费');
@@ -96,5 +96,5 @@ it('story maker edits CSS and keeps it when changing the base preset before savi
  await change(document.querySelector('select')!,'night');
  expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe(css);
  await click('保存预设');
- expect(saveLibraryDecoration).toHaveBeenCalledWith(expect.objectContaining({parts:{story:{preset:'night',customCss:css}}}),expect.anything(),undefined,undefined);
+ expect(saveLibraryDecorationWithList).toHaveBeenCalledWith(expect.objectContaining({parts:{story:{preset:'night',customCss:css}}}),expect.anything(),undefined,undefined);
 });

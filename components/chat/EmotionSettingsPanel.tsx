@@ -29,7 +29,7 @@ const EmotionSettingsPanel: React.FC<EmotionSettingsPanelProps> = ({
 }) => {
     const { apiConfig, updateApiConfig } = useOS();
     const [inline, setInline] = useState(true);
-    const subApiUrl = apiConfig.emotionApi?.baseUrl || char.emotionConfig?.api?.baseUrl || '';
+    const subApiUrl = apiConfig.emotionApi?.baseUrl || '';
 
     // Sync inline state from character: 没填副 API 时一律并入（独立评估同样走主 API，只会白多一次调用）
     useEffect(() => {
@@ -38,7 +38,7 @@ const EmotionSettingsPanel: React.FC<EmotionSettingsPanelProps> = ({
 
     const persistInline = (nextInline: boolean) => {
         setInline(nextInline);
-        const source = apiConfig.emotionApi || char.emotionConfig?.api;
+        const source = apiConfig.emotionApi;
         const api = source && source.baseUrl
             ? { baseUrl: source.baseUrl, apiKey: source.apiKey, model: source.model }
             : undefined;
@@ -92,7 +92,7 @@ const EmotionSettingsPanel: React.FC<EmotionSettingsPanelProps> = ({
 
             <ApiSlotEditor
                 slotName="情绪副API"
-                value={apiConfig.emotionApi ?? char.emotionConfig?.api}
+                value={apiConfig.emotionApi}
                 onCommit={(next) => {
                     updateApiConfig({ emotionApi: next });
                     onSave?.({

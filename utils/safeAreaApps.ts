@@ -48,6 +48,8 @@ export const SELF_SAFE_AREA_APPS: ReadonlySet<AppID> = new Set<AppID>([
     AppID.Fanwai,
     AppID.RealityBridge,
     AppID.Weread,
+    AppID.CustomApp,
+    AppID.AppManager,
     AppID.LifeRecord,
 ]);
 

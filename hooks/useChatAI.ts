@@ -1042,9 +1042,9 @@ export const useChatAI = ({
             //    走哪条跟着 instantChatRoute（构建 payload 前冻结的同一回合终值）走，这里绝不自己
             //    再判一次，否则可能「按上云把评估打包走了，实际却走本地」，情绪底色悄悄停更。
             const emotionEvalEnabled = !!(!promptBuildSkipped && !isEmotionEvalSkipped() && isScheduleFeatureOn(char) && char.emotionConfig?.enabled);
-            // 统一从全局 emotionApi → 角色旧镜像 → 主对话 API 解析（支持预设 ID 实时联动与 Anthropic 原生接口）
+            // 全局 emotionApi，留空回退主对话 API（支持预设 ID 实时联动与 Anthropic 原生接口）
             const resolvedEmotionSlot = emotionEvalEnabled
-                ? resolveAuxiliaryApi(apiConfig.emotionApi ?? char.emotionConfig?.api, apiConfig)
+                ? resolveAuxiliaryApi(apiConfig.emotionApi, apiConfig)
                 : null;
             const emotionApi = resolvedEmotionSlot?.baseUrl
                 ? {
@@ -1207,7 +1207,7 @@ export const useChatAI = ({
             // 情绪开关语义：只有「用户显式关掉 **且** 真的配了副 API」才走独立评估。
             // 没配副 API 时关掉并入毫无收益——独立评估同样走主 API，只会白多一次调用，
             // 所以这种情况一律并入（历史数据里被旧面板写成的 false 也会因此自动恢复）。
-            const emotionHasDedicatedApi = !!char.emotionConfig?.api?.baseUrl;
+            const emotionHasDedicatedApi = !!apiConfig.emotionApi?.baseUrl;
             const inlineEmotionOn = !!(
                 emotionEvalEnabled
                 && !instantChatRoute

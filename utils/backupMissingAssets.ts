@@ -1,4 +1,5 @@
 import type { ZipFileWriter } from './backupFormat';
+import type { NativeBackupFileTarget } from './backupArchiveWriter';
 
 export interface BackupMissingAsset {
     id: string;
@@ -9,11 +10,12 @@ export interface BackupMissingAsset {
     reason?: 'damaged';
 }
 
-/** 文件导出沿用备份偏好；个人云端备份显式携带完整后台连接。 */
+/** 文件导出沿用备份偏好；个人云端备份显式携带完整后台连接和 API 密钥。 */
 export interface BackupExportOptions {
     signal?: AbortSignal;
     userScope?: 'current' | 'all';
     includeBackendConnection?: boolean;
+    includeApiKeys?: boolean;
     onMissingAssets?: (items: BackupMissingAsset[]) => void;
     /**
      * 兼容导出：跳过二改自研、上游 v3.17 没有的数据表（fanwai_stories / collected_letters）。
@@ -21,6 +23,9 @@ export interface BackupExportOptions {
      * 仅影响导出内容，不改本机数据库——导回二改版时这两张表的现有数据不会被清空。
      */
     upstreamCompatible?: boolean;
+
+    /** 写进 App 的 Documents（iOS 自动备份）。给了就不出声：不弹进度和提示、不申请常亮、不留中断留痕。 */
+    nativeFile?: NativeBackupFileTarget;
 }
 
 const names: Record<string, string> = {
