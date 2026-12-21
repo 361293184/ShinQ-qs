@@ -28,6 +28,81 @@ class MemStorage {
   get length() { return this.store.size; }
 }
 
+// Node 22 lacks Web Locks; several suites (storage optimize, blob GC, custom app running markers)
+// assume a spec-compliant navigator.locks exists in Node test runs. This is a minimal in-process
+// implementation with shared/exclusive modes, ifAvailable and FIFO queuing per lock name.
+if (typeof navigator !== 'undefined' && !(navigator as any).locks) {
+  interface LockEntry { name: string; mode: 'shared' | 'exclusive'; clientId: string }
+  interface Waiter { mode: 'shared' | 'exclusive'; ifAvailable: boolean; start: (lock: any) => void }
+  const held = new Map<string, Map<symbol, LockEntry>>();
+  const queues = new Map<string, Waiter[]>();
+  const clientId = 'test-client';
+  const pump = (name: string) => {
+    const queue = queues.get(name);
+    if (!queue) return;
+    while (queue.length) {
+      const next = queue[0];
+      const active = [...(held.get(name)?.values() ?? [])];
+      const compatible = next.mode === 'shared'
+        ? active.every(lock => lock.mode === 'shared')
+        : active.length === 0;
+      if (!compatible) {
+        if (next.ifAvailable) {
+          queue.shift();
+          next.start(null);
+        }
+        return;
+      }
+      queue.shift();
+      const token = Symbol(name);
+      if (!held.has(name)) held.set(name, new Map());
+      held.get(name)!.set(token, { name, mode: next.mode, clientId });
+      next.start({
+        name,
+        mode: next.mode,
+        release: () => {
+          held.get(name)?.delete(token);
+          if (held.get(name)?.size === 0) held.delete(name);
+          pump(name);
+        },
+      });
+    }
+  };
+  Object.defineProperty(Object.getPrototypeOf(navigator) ?? navigator, 'locks', {
+    value: (() => {
+      const manager = Object.create({
+      request: (name: string, optionsOrCallback: any, maybeCallback?: any): Promise<any> => {
+        const options = typeof optionsOrCallback === 'function' ? {} : optionsOrCallback ?? {};
+        const callback = typeof optionsOrCallback === 'function' ? optionsOrCallback : maybeCallback;
+        const mode: 'shared' | 'exclusive' = options.mode === 'shared' ? 'shared' : 'exclusive';
+        const ifAvailable = options.ifAvailable === true;
+        return new Promise((resolve, reject) => {
+          const start = (lock: any) => {
+            Promise.resolve()
+              .then(() => callback(lock))
+              .then(
+                value => { lock?.release(); resolve(value); },
+                error => { lock?.release(); reject(error); },
+              );
+          };
+          const waiter: Waiter = { mode, ifAvailable, start };
+          if (!queues.has(name)) queues.set(name, []);
+          queues.get(name)!.push(waiter);
+          pump(name);
+        });
+      },
+      query: async () => ({
+        held: [...held.values()].flatMap(map => [...map.values()]).map(lock => ({ ...lock })),
+        pending: [...queues.entries()].flatMap(([name, queue]) =>
+          queue.map(waiter => ({ name, mode: waiter.mode, clientId }))),
+      }),
+      });
+      return manager;
+    })(),
+    configurable: true,
+  });
+}
+
 if (typeof (globalThis as any).localStorage === 'undefined') {
   (globalThis as any).localStorage = new MemStorage();
 }

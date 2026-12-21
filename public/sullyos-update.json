@@ -1,15 +1,14 @@
 {
   "schemaVersion": 1,
-  "versionCode": 30536,
-  "versionName": "3.5.36",
-  "apkUrl": "https://github.com/qegj567-cloud/SullyOS/releases/download/android-v3.5.36/SullyOS-Android-v3.5.36.apk",
-  "sha256": "9da315ff5d9eebcc002b8c7638eefe0098cc54cffd0588f2d05993fd3fc73064",
-  "sizeBytes": 115810964,
-  "publishedAt": "2026-12-10T13:34:26Z",
+  "versionCode": 30542,
+  "versionName": "3.5.42",
+  "apkUrl": "https://github.com/qegj567-cloud/SullyOS/releases/download/android-v3.5.42/SullyOS-Android-v3.5.42.apk",
+  "sha256": "3ffbd4184127bc35bd011c939213dcd3c0ff42162e2b0caa4432a24288e417b0",
+  "sizeBytes": 118983791,
+  "publishedAt": "2026-12-17T15:35:37Z",
   "releaseNotes": [
-    "聊天相册一次最多可选 10 张图，可以逐张选择原图。语音输入会先确认麦克风已经收到声音。",
-    "导出备份时可选择是否包含 API 密钥。修复备份恢复时旧角色情绪 API 配置覆盖新数据的问题。",
-    "鱼声支持 S3 Pro 和表演指引。见面陪伴可只显示头像，修复咖啡馆部分旧团子头像。",
-    "团子咖啡厅、自定义 App 和决策模型现已进入正式版。"
+    "改善安卓自定义 App 的 ZIP 导入兼容性。部分文件管理器里选不到的 ZIP 现在可以选择，支持安装声明了写入权限和用途的应用。",
+    "随行桌宠支持捏自己的形象，和角色桌宠一起旅行。优化拖动、探头和造型室预览，更新发型、服装和头饰。",
+    "特殊桌面主题可横滑到组件页，长按图标可以替换常用应用。修复部分用户打开表情面板时报错的问题，改善大数据量备份的读取。"
   ]
 }

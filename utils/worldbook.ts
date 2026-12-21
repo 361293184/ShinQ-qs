@@ -680,3 +680,34 @@ export const parseStandardWorldbook = (
     if (books.length === 0) throw new Error('世界书里没有可导入的有效条目');
     return books;
 };
+
+/** 本地番外（小说家视角）：按挂载世界书拼出带分节标题的文本；forceAll 时忽略关键词激活。 */
+export const buildNovelWorldbookText = (
+    books: MountedWorldbook[] = [],
+    scanMessages: WorldbookScanMessage[] = [],
+    charName = '',
+    userName = '',
+    forceAll = false,
+): string => {
+    const entries: ResolvedWorldbookEntry[] = forceAll
+        ? books
+            .filter(book => !book.disable)
+            .map(book => ({
+                book,
+                content: expandWorldbookMacros(book.content || '', charName, userName),
+                position: book.position ?? 1,
+                order: Number.isFinite(book.order) ? Number(book.order) : 100,
+            }))
+            .filter(entry => entry.content.trim())
+            .sort((a, b) => a.order - b.order)
+        : resolveWorldbookEntries(books, scanMessages, charName, userName);
+    const sections = splitWorldbookSections(entries);
+    return [
+        formatWorldbookSection(sections.beforeCharacter, '世界书 · 设定前'),
+        formatWorldbookSection(sections.afterCharacter, '世界书 · 设定后'),
+        formatWorldbookSection(sections.beforeExamples, '世界书 · 其他'),
+        formatWorldbookSection(sections.afterExamples, '世界书 · 补充'),
+        formatWorldbookSection(sections.authorsNoteTop, '世界书 · 注'),
+        formatWorldbookSection(sections.authorsNoteBottom, '世界书 · 尾注'),
+    ].join('');
+};

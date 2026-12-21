@@ -16,7 +16,7 @@
 
 import { CharacterProfile, UserProfile, FanwaiStory } from '../types';
 import { safeResponseJson, extractContent, safeFetchJson } from './safeApi';
-import { expandWorldbookMacros, formatWorldbookSection, resolveWorldbookEntries, splitWorldbookSections, WorldbookScanMessage, ResolvedWorldbookEntry } from './worldbook';
+import { buildNovelWorldbookText, type WorldbookScanMessage } from './worldbook';
 import { normalizeUserImpression } from './impression';
 import { resolveHtmlType, FanwaiHtmlType, FanwaiGenMode, detectExplicitQuantity, extractFloorCount } from './fanwai/formatDetector';
 import { buildTemplate } from './fanwai/htmlTemplates';
@@ -226,31 +226,7 @@ function buildFanwaiContext(
     try {
         const filteredBooks = char.mountedWorldbooks || [];
         const scanMsgs: WorldbookScanMessage[] = opts?.scanMessages || [];
-        let entries: ResolvedWorldbookEntry[] = [];
-        if (opts?.forceAllBooks) {
-            // NSFW 强制注入：把所有挂载世界书都当作"需要读到"的条目，忽略关键词激活。
-            entries = filteredBooks
-                .filter(b => !b.disable)
-                .map(b => ({
-                    book: b,
-                    content: expandWorldbookMacros(b.content || '', char.name, uname),
-                    position: b.position ?? 1,
-                    order: Number.isFinite(b.order) ? Number(b.order) : 100,
-                }))
-                .filter(e => e.content.trim())
-                .sort((a, b) => a.order - b.order);
-        } else {
-            entries = resolveWorldbookEntries(filteredBooks, scanMsgs, char.name, uname);
-        }
-        const wbSections = splitWorldbookSections(entries);
-        const wbText = [
-            formatWorldbookSection(wbSections.beforeCharacter, '世界书 · 设定前'),
-            formatWorldbookSection(wbSections.afterCharacter, '世界书 · 设定后'),
-            formatWorldbookSection(wbSections.beforeExamples, '世界书 · 其他'),
-            formatWorldbookSection(wbSections.afterExamples, '世界书 · 补充'),
-            formatWorldbookSection(wbSections.authorsNoteTop, '世界书 · 注'),
-            formatWorldbookSection(wbSections.authorsNoteBottom, '世界书 · 尾注'),
-        ].join('');
+        const wbText = buildNovelWorldbookText(filteredBooks, scanMsgs, char.name, uname, opts?.forceAllBooks === true);
         if (wbText.trim()) {
             charBlock += `- **世界书设定（含角色身体/亲密/尺度的描述，剧情走到亲密或成人情节时须遵循）**：\n${wbText.trim()}\n`;
         }

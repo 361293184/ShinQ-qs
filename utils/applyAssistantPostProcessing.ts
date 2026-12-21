@@ -41,6 +41,7 @@ import { parseXhsCount, XhsMcpClient } from './xhsMcpClient';
 import { extractPublishedNoteId, ownedPostToNote } from './xhsFreeRoamOwnership';
 import { selectOwnedPostsForReference } from './xhsOwnedPostReference';
 import { safeFetchJson } from './safeApi';
+import { isTruncatedCompletionAtOutputLimit } from './outputLimit';
 import { extractHtmlBlocks } from './htmlPrompt';
 import {
     AgenticToolCtx,
@@ -629,6 +630,18 @@ export interface PostProcessCtx {
      * 不传 = 不额外确认。
      */
     beforeSecondPass?: () => Promise<void>;
+    /**
+     * 置 true = 这一轮最后那次模型输出（首轮或最后一轮回连）有正文、却因达到输出上限被截断时，
+     * 在那一轮落库的最后一条正文气泡的 metadata 上记 `outputLimitTruncated: true`，界面据此在气泡下标一行小字。
+     * 本地私聊传；离开后消息只在最后一段传（截断点只在最后一段）。
+     */
+    markOutputLimitTruncation?: boolean;
+    /**
+     * 调用方已经知道这段正文来自一次被截断的输出（手上没有原始响应时用）：云端生成的消息由 Worker 判定后
+     * 随最后一条推送带回，离开后消息的后几段拿不到首轮响应。为 true 且这一轮没有回连换掉输出时，
+     * 和 markOutputLimitTruncation 一样标在这一轮最后一条正文气泡上；回连换掉了输出就看回连那次。
+     */
+    outputLimitTruncated?: boolean;
 }
 
 /**
@@ -718,6 +731,8 @@ export async function applyAssistantPostProcessing(
     // 统一落库入口：ctx.messageTimestamp（若有）盖到每条消息上，保证同一轮拆出的
     // 正文 / 表情 / 卡片 / 系统提示时间戳一致；没传则维持 DB.saveMessage 默认（写库当刻）。
     // 全函数落库一律走这里，别直接调 DB.saveMessage——漏一处就会出现气泡时间戳互相打架。
+    // 顺带记下当前这一轮最后落库的正文气泡，回复被截断时标在它上面（见 markOutputLimitTruncation）。
+    let roundLastTextId: number | undefined;
     // 线下模式下保存的 assistant 文本消息统一打上 offline 标记，前端据此走「旁白斜体居中 + 台词气泡」的离线渲染。
     // 落库实现取上游的 replyRun 通道（即时对话/定时任务可注入自己的 saveMessage），本地只加 offline 标记。
     const offlineModeOn = isOfflineEnabled(char.offlineConfig);
@@ -728,17 +743,16 @@ export async function applyAssistantPostProcessing(
         const phoneMarker = extractPhoneHolderMarker(rawAiContent);
         if (phoneMarker.holder) writePhoneHolder(char.id, phoneMarker.holder);
     }
-    const persistMessage: typeof DB.saveMessage = (msg) => {
+    const persistMessage: typeof DB.saveMessage = async (msg) => {
         // 兜底再剥一次：有些分支会把原始段落重新拼进内容里
         const cleaned = offlineModeOn && typeof msg.content === 'string'
             ? { ...msg, content: stripPhoneHolderMarker(msg.content) }
             : msg;
         const stamped = messageTimestamp != null ? { ...cleaned, timestamp: messageTimestamp } : cleaned;
         const save = ctx.replyRun?.saveMessage ?? DB.saveMessage;
-        if (offlineModeOn && msg.role === 'assistant' && msg.type === 'text') {
-            return save({ ...stamped, offline: true });
-        }
-        return save(stamped);
+        const id = await save(offlineModeOn && msg.role === 'assistant' && msg.type === 'text' ? { ...stamped, offline: true } : stamped);
+        if (msg.role === 'assistant' && msg.type === 'text') roundLastTextId = id;
+        return id;
     };
     const {
         setMessages,
@@ -1346,6 +1360,7 @@ export async function applyAssistantPostProcessing(
      * isLastRound 决定这一轮没话时补不补一句。
      */
     const processRoundText = async (roundThinkingChain: string | null, isLastRound: boolean): Promise<void> => {
+        roundLastTextId = undefined;
         // 应用锁排在这一轮所有副作用的最前面：下面的小红书卡片也带继承标记、先于正文落库，
         // 锁排在它后面的话，卡片落库后中断，重试会当成副作用已跑完、不再重放，锁就丢了。
         aiContent = await replyStep(async () => consumeAppLocks(aiContent));
@@ -1954,6 +1969,8 @@ export async function applyAssistantPostProcessing(
     let roundThinkingChain = round1ThinkingChain;
     /** 上一轮没写完、留到这一轮接上的长日记块。 */
     let diaryCarry = '';
+    /** 最后展示的那一轮来自哪次模型输出；回连请求失败时那一轮没展示新内容，置空不标。 */
+    let finalOutputData: any = initialData;
     for (let round = 0; ; round++) {
         const scan = skipSecondPassLLM ? null : classifyLLMOutput(aiContent);
         if (!scan || scan.kind !== 'tool-request') {
@@ -2009,11 +2026,14 @@ export async function applyAssistantPostProcessing(
                 signal: ctx.replyRun?.signal,
                 method: 'POST', headers,
                 body: JSON.stringify({ model: effectiveApi.model, messages: loopMessages, temperature: 0.8, max_tokens: dialogueMaxTokens(effectiveApi), stream: false }),
+                // 回连轮空着时下面有「嗯...」兜底；报错的话这一轮直接收尾，兜底反而跑不到
+                __sullyAllowEmptyOutput: true,
             }, 2, 0, { ...apiLogMeta, purpose }));
         } catch (roundErr: any) {
             ctx.replyRun?.check();
             console.error('[PostProcess] 回连请求失败，用已经展示的内容收尾:', roundErr?.message);
             if (diaryCarry) traceDroppedDiary('request-failed', diaryCarry.length);
+            finalOutputData = null;
             break;
         } finally {
             setRecallStatus('');
@@ -2031,5 +2051,15 @@ export async function applyAssistantPostProcessing(
             diaryCarry = '';
         }
         roundThinkingChain = extractThinkingChain(roundData);
+        finalOutputData = roundData;
+    }
+
+    // 话说到一半被输出上限截断：内容照常保留，只在这一轮最后一条正文气泡上记一笔，界面标一行小字。
+    const roundTruncated = (ctx.outputLimitTruncated === true && toolRounds === 0)
+        || (ctx.markOutputLimitTruncation && isTruncatedCompletionAtOutputLimit(finalOutputData));
+    if (roundTruncated && roundLastTextId !== undefined) {
+        const truncatedId = roundLastTextId;
+        await replyStep(async () => DB.updateMessageMetadata(truncatedId, previous => ({ ...(previous || {}), outputLimitTruncated: true })));
+        setMessages(await replyStep(readRefreshTail));
     }
 }

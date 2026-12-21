@@ -20,6 +20,7 @@ import { buildFirePack, resolveChatMessagesForUpload, toFirePackChatMessages } f
 import { ChatPrompts } from '../chatPrompts';
 import { loadCharacterContextMessages } from '../chatContextRange';
 import { DB } from '../db';
+import { injectMemoryPalace } from '../memoryPalace/pipeline';
 import type { CharacterProfile, GroupProfile, RealtimeConfig, UserProfile } from '../../types';
 
 /** 从 localStorage 读 RealtimeConfig —— 与 activeMsgRuntime / instantToolRunner 的私有
@@ -52,8 +53,11 @@ export const buildWechatFirePack = async (
   const { emojis, categories } = ChatPrompts.filterVisibleEmojis(allEmojis, allCategories, char.id);
   const realtimeConfig = loadRealtimeConfig();
 
+  // 召回与本地聊天同一条链路：在副本上注入，绝不改动调用方共享的角色对象。
+  const promptChar = { ...char, memoryPalaceInjection: '', roomPlatesInjection: '' };
+  await injectMemoryPalace(promptChar, contextMessages, undefined, userProfile?.name, { entryPoint: 'chat_payload' });
   const systemPrompt = await ChatPrompts.buildSystemPrompt(
-    char,
+    promptChar,
     userProfile,
     groups,
     emojis,
@@ -65,7 +69,8 @@ export const buildWechatFirePack = async (
     undefined,
     undefined,
     // 时效内容（当前时间 / 真实世界）留到 worker 到点补，见 PromptBuildOptions.timelyByWorker。
-    { timelyByWorker: true },
+    // 微信桥按 QQ 桥同款场景登记世界书生效范围。
+    { timelyByWorker: true, scene: 'chat.qqBridge' },
   );
   const { apiMessages } = ChatPrompts.buildMessageHistory(
     contextMessages,

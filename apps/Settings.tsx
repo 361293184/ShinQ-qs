@@ -1,4 +1,7 @@
 import BackupProgressDialog from '../components/settings/BackupProgressDialog';
+import DatabaseRescue from '../components/DatabaseRescue';
+import { isLargeValueReadError } from '../utils/indexedDbRead';
+import type { RescueExportOptions } from '../utils/userSpaceBackup';
 import AutoBackupSettings from '../components/settings/AutoBackupSettings';
 import { isAutoBackupSupported } from '../utils/autoBackup';
 import { ApiInput, ApiTextarea, ApiSecretInput } from '../components/settings/ApiInput';
@@ -94,6 +97,8 @@ import {
 import { flushAmsg2AfterReenable, setAmsg2GlobalEnabled } from '../utils/amsgGlobalSwitch';
 import VersionInfo from '../components/settings/VersionInfo';
 import LegalAboutLinks from '../components/legal/LegalAboutLinks';
+import Amsg2RescueGuidePage from '../components/Amsg2RescueGuidePage';
+import { createPortal } from 'react-dom';
 import DevDebugAboutRow from '../components/settings/DevDebugAboutRow';
 import SullySupportEntry, { SupportIcon } from '../components/settings/SullySupportEntry';
 import ApiCallLogModal from '../components/settings/ApiCallLogModal';
@@ -813,6 +818,7 @@ const Settings: React.FC = () => {
   const [showVisionModelModal, setShowVisionModelModal] = useState(false);
   const [visionModelFilter, setVisionModelFilter] = useState('');
   const [showExportModal, setShowExportModal] = useState(false); // Used for completion now
+  const [rescueOptions, setRescueOptions] = useState<RescueExportOptions | null>(null);
   const [exportController, setExportController] = useState<AbortController | null>(null);
   const [exportMissingAssets, setExportMissingAssets] = useState<BackupMissingAsset[]>([]);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
@@ -1265,6 +1271,8 @@ const Settings: React.FC = () => {
   const [testApiResult, setTestApiResult] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const independentImportInputRef = useRef<HTMLInputElement>(null);
+  const [rescueGuideOpen, setRescueGuideOpen] = useState(false);
+  useLocalBackHandler(() => { setRescueGuideOpen(false); return true; }, 30, rescueGuideOpen);
   const avatarModelBackupInputRef = useRef<HTMLInputElement>(null);
   const refreshAvatarModelInventory = useCallback(async () => {
       try {
@@ -2443,6 +2451,12 @@ const Settings: React.FC = () => {
           let blob: Blob;
           try {
               blob = await exportSystem(mode, { userScope: exportUserScope, onMissingAssets: setExportMissingAssets, signal: controller.signal, upstreamCompatible });
+          } catch (error) {
+              // 只在打包读取失败后提供自救入口。取消、保存失败和云端任务不进入抢救流程。
+              if (controller.signal.aborted || !isLargeValueReadError(error)) throw error;
+              trackEvent('导出备份失败', { mode });
+              setRescueOptions({ scope: exportUserScope, includeApiKeys: includesKeys });
+              return;
           } finally {
               backupClockStart.current = 0;
               setExportController(null);
@@ -3309,6 +3323,10 @@ const Settings: React.FC = () => {
                     <span className="block mt-2 text-[11px] font-normal leading-relaxed">建议使用整合备份，自动新建用户并保留聊天、记忆和素材。共用当前系统设置，主动消息和离开后消息需重新开启。</span>
                 </button>
                 <input type="file" ref={independentImportInputRef} aria-label="迁入独立用户备份" className="hidden" accept=".json,.zip" onChange={event => handleImport(event, true)} />
+                <button type="button" onClick={() => { trackEvent('打开救援模式指引', { 位置: '设置' }); setRescueGuideOpen(true); }} className="py-3 text-xs font-bold text-slate-500 active:opacity-60">
+                    主动消息 2.0 救援模式指引
+                </button>
+                {rescueGuideOpen && createPortal(<Amsg2RescueGuidePage onBack={() => setRescueGuideOpen(false)} />, document.body)}
             </div>
 
             <p className="text-[10px] text-slate-400 px-1 mb-4 leading-relaxed">
@@ -3646,7 +3664,7 @@ const Settings: React.FC = () => {
             onFocusRequest={detail => setApiTab(detail === 'logs' ? 'logs' : 'chat')}
         >
             <SettingsTabs prefix="settings-api" label="API 类型" selected={apiTab} onSelect={setApiTab}
-                tabs={[{ id: 'chat', label: '对话' }, { id: 'vision', label: isVisionApiReady(apiConfig.visionApi) ? '识图 · 已接入' : '识图 · 未接入' }, { id: 'video', label: '视频理解' }, { id: 'decision', label: '决策模型' }, { id: 'logs', label: 'API 调用记录' }]}>
+                tabs={[{ id: 'chat', label: '对话' }, { id: 'vision', label: '识图' }, { id: 'video', label: '视频理解' }, { id: 'decision', label: '决策模型' }, { id: 'logs', label: 'API 调用记录' }]}>
             {apiTab === 'chat' ? (
               <div className="api-connection-compact">
                 <ApiSlotEditor
@@ -3677,7 +3695,10 @@ const Settings: React.FC = () => {
                 <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <div className="text-xs font-bold text-slate-600">接入独立识图 API</div>
+                      <div className="text-xs font-bold text-slate-600">接入独立识图 API
+                        {/* 接入状态放面板里，不进页签名：页签栏一行放不下会把右边的页签挤出屏幕 */}
+                        <span className={`ml-2 text-[10px] font-normal ${isVisionApiReady(apiConfig.visionApi) ? 'text-emerald-600' : 'text-slate-400'}`}>{isVisionApiReady(apiConfig.visionApi) ? '已接入' : '未接入'}</span>
+                      </div>
                       <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
                         适合 DeepSeek 等不能直接看图的主模型。
                       </p>
@@ -5200,6 +5221,8 @@ const Settings: React.FC = () => {
       </Modal>
 
       {/* API 调用记录页面 */}
+
+      {rescueOptions && <DatabaseRescue settings={{ options: rescueOptions, onClose: () => setRescueOptions(null) }} />}
 
       {/* 强制导出 Modal */}
       <Modal isOpen={showExportModal} title="备份下载" onClose={() => { revokeDownloadUrl(); setShowExportModal(false); }} footer={
