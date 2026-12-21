@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useConfirmDialog } from '../../hooks/useConfirmDialog';
 import { useLocalBackHandler } from '../../hooks/useLocalBackHandler';
 import Modal from '../os/Modal';
 import SettingsDetailPage from '../settings/SettingsDetailPage';
@@ -138,7 +139,6 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
   const [recurrenceType, setRecurrenceType] = useState<ActiveMsg2Recurrence>('none');
   const [userMessage, setUserMessage] = useState('');
   const [promptHint, setPromptHint] = useState('');
-  const [maxTokens, setMaxTokens] = useState(String(saved?.maxTokens ?? ''));
   // 「主动频率」那一页开没开（它自带保存按钮，见 ActiveMsg2PacingModal）。
   const [pacingOpen, setPacingOpen] = useState(false);
   const [globalReady, setGlobalReady] = useState(false);
@@ -148,6 +148,7 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
   const [editingTaskUuid, setEditingTaskUuid] = useState<string | null>(null);
   const [taskEditorOpen, setTaskEditorOpen] = useState(false);
   const [timeAwareConfirmOpen, setTimeAwareConfirmOpen] = useState(false);
+  const { requestConfirm, confirmDialog } = useConfirmDialog({ portal: true });
   const contentRef = useRef<HTMLDivElement>(null);
   const closeTaskEditor = () => { if (!isSubmitting) setTaskEditorOpen(false); };
   useLocalBackHandler(() => { closeTaskEditor(); return true; }, 45, isOpen && taskEditorOpen && !pacingOpen);
@@ -193,7 +194,6 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
   }, [isOpen]);
 
   // 表单值重置：面板打开或切换编辑对象时，用被编辑任务的字段填表单（新建则填默认值）。
-  // 角色级共享设置（maxTokens）始终跟随保存值。
   useEffect(() => {
     if (!isOpen) return;
 
@@ -203,7 +203,6 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
     // 工具注入门分家（见 isAmsg2EnabledForChar 的注释）。
     setEnabled(isAmsg2EnabledForChar(char));
     setInstantChatOn(config?.instantChatEnabled !== false);
-    setMaxTokens(config?.maxTokens ? String(config.maxTokens) : '');
 
     const editing = editingTaskUuid ? list.find((t) => t.taskUuid === editingTaskUuid) : undefined;
     if (editing) {
@@ -322,7 +321,6 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
 
   /**
    * 拼一份要落盘的 config：
-   *   - 角色级共享设置（maxTokens）以面板表单为准——只有面板编辑它们；
    *   - 任务清单以「落盘那一刻的最新清单」为准，面板只通过 tasksOf 声明自己动了哪一条。
    * 别把渲染时的 tasks 整份传下去，原因见 onSave 的注释。
    */
@@ -340,7 +338,6 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
     ...pickPacingSettings(prev),
     // 开着就存 undefined（= 跟随全局默认开），只有显式关掉才落 false。
     instantChatEnabled: instantChatOn ? undefined : false,
-    maxTokens: maxTokens.trim() ? Number(maxTokens) : undefined,
     lastSyncedAt: prev?.lastSyncedAt,
     ...extra,
   });
@@ -348,7 +345,7 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
   const confirmEnableWithoutTimeAwareness = () => {
     setTimeAwareConfirmOpen(false);
     if (!enabled) setEnabled(!enabled);
-    // 顺手把面板上其它角色级设置（maxTokens）一起带上，与
+    // 顺手把面板上其它角色级设置（即时对话开关）一起带上，与
     // buildConfig 的口径一致：这几项本来就只有面板会写。
     const extra: Partial<ActiveMsg2CharacterConfig> = {
       enabled: true,
@@ -385,7 +382,7 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
     }
     setTimeAwareConfirmOpen(false);
     setEnabled(!enabled);
-    // 顺手把面板上其它角色级设置（maxTokens）一起带上，与
+    // 顺手把面板上其它角色级设置（即时对话开关）一起带上，与
     // buildConfig 的口径一致：这几项本来就只有面板会写。
     if (turningOn) {
       const extra: Partial<ActiveMsg2CharacterConfig> = {
@@ -509,6 +506,11 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
       );
       return;
     }
+    if (!(await requestConfirm({
+      title: '取消这条主动消息排程？',
+      message: '取消后角色不会在原定时间发送这条消息。',
+      confirmText: '确认取消',
+    }))) return;
     // alreadyGone = 远端本来就没有这一条（一次性任务发完就删行）。这也是取消成功，
     // 只是文案上说清楚，免得用户以为自己刚刚拦下了一条还没发的消息。
     let alreadyGone = false;
@@ -554,7 +556,6 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
       }
       onSave((prev) => outcome.applyToConfig(prev, {
         instantChatEnabled: instantChatOn ? undefined : false,
-        maxTokens: maxTokens.trim() ? Number(maxTokens) : undefined,
       }));
       if (enabled) setEnabled(!enabled);
       setTimeAwareConfirmOpen(false);
@@ -751,7 +752,7 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
           <div role="status" className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 space-y-2.5 text-xs leading-relaxed text-amber-800">
             <div className="font-bold text-amber-950">云端后台任务已被暂停</div>
             <p>
-              定时主动消息到点暂不触发（已排任务保存在云端，不会丢失；即时对话不受影响）。可在此直接恢复，或前往「设置 → 主动消息 2.0 → 功能设置 → 后台地址与维护」恢复。
+              定时主动消息到点不会发，私聊云端生成不受影响。恢复后只补发晚到一小时以内的，更早的作废，重复任务跳到下一次。可在此直接恢复，或前往「设置 → 主动消息 2.0 → 功能设置 → 后台地址与维护」恢复。
             </p>
             <button
               type="button"
@@ -781,10 +782,10 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
         {/* 即时对话按角色单独关，和上面的排程开关互相独立（只排程不即时、只即时不排程
             都行），所以不裹在 enabled 里。全局那道门没开时这里只置灰说明，不代替它。 */}
         <div className="amsg-character-instant"><div className="amsg-overview-control">
-          <h4>即时对话</h4>
+          <h4>私聊云端生成</h4>
           <button
             role="switch"
-            aria-label="角色即时对话"
+            aria-label="角色私聊云端生成"
             aria-checked={globalInstantChatOn && instantChatOn}
             onClick={handleToggleInstantChat}
             disabled={!globalInstantChatOn || isSubmitting}
@@ -796,7 +797,7 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
         </section>
         <div className="amsg-overview-footnote">
           <p>仅调整 {char.name}，与系统设置中的角色开关同步。</p>
-          {!globalInstantChatOn && <p>即时对话需先开启系统总开关。</p>}
+          {!globalInstantChatOn && <p>私聊云端生成需先在系统设置的「云端生成」里开启。</p>}
           {!globalReady && <p>{pushSummary || '正在检查后台连接…'}</p>}
           {!enabled && isAmsg2EnabledForChar(char) && <p>关闭尚未保存，请点击下方「关闭 2.0」。</p>}
         </div>
@@ -1083,18 +1084,6 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
                   <p className="amsg-caption mb-2">仅供参考，TA 仍可自行选择话题。</p>
                   {hintInput}
                 </details>}
-
-                <div>
-                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block pl-1">单次回复长度上限 (可选)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={maxTokens}
-                    onChange={(event) => setMaxTokens(event.target.value)}
-                    placeholder="例如 120"
-                    className="w-full bg-white border border-slate-200 rounded-2xl px-4 py-3 text-sm"
-                  />
-                </div>
               </>
             )}
 
@@ -1115,6 +1104,7 @@ const ActiveMsg2SettingsModal: React.FC<ActiveMsg2SettingsModalProps> = ({
       selfRecurringTaskCount={selfRecurringTaskCount}
       onSubmit={handleSavePacing}
     />
+    {confirmDialog}
     </>
   );
 };

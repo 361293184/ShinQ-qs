@@ -15,6 +15,7 @@ import {
     buildFetchFailureDetail,
     buildFetchFailureSystemLog,
     classifyFetchFailure,
+    describeConsoleErrorArgs,
     describeReachabilityProbe,
     parseTargetUrl,
     probeOriginReachability,
@@ -23,6 +24,7 @@ import {
     resetReachabilityProbeCooldown,
     shouldProbeReachability,
     summarizeFetchRequestBody,
+    summarizeHtmlErrorBody,
 } from './networkFailureDiagnosis';
 
 const failedToFetch = () => new TypeError('Failed to fetch');
@@ -500,5 +502,118 @@ describe('parseTargetUrl / 自查清单', () => {
     it('自查清单第一步就是「换节点 / 关梯子直连」', () => {
         expect(NETWORK_SELF_CHECK_STEPS.length).toBeGreaterThanOrEqual(4);
         expect(NETWORK_SELF_CHECK_STEPS[0]).toContain('梯子');
+    });
+});
+
+describe('describeConsoleErrorArgs', () => {
+    it('对象参数里的报错展开成类型 + 原文，其余字段不外露', () => {
+        const error = new TypeError('Failed to fetch dynamically imported module');
+        const { message, stacks } = describeConsoleErrorArgs([
+            '[ActiveMsg] 处理 inbox message 反复抛错，这条跳过',
+            { messageId: 'msg-聊天原文', attempts: 3, error },
+        ]);
+        expect(message).toBe('[ActiveMsg] 处理 inbox message 反复抛错，这条跳过 TypeError: Failed to fetch dynamically imported module');
+        expect(message).not.toContain('msg-聊天原文');
+        expect(stacks).toBe(error.stack);
+    });
+
+    it('按形状认 DOMException 这类不一定是 Error 实例的报错', () => {
+        const domLike = { name: 'QuotaExceededError', message: 'The quota has been exceeded.' };
+        expect(describeConsoleErrorArgs(['写入失败', { error: domLike }]).message)
+            .toBe('写入失败 QuotaExceededError: The quota has been exceeded.');
+    });
+
+    it('直接传 Error 与不含报错的对象保持原样', () => {
+        expect(describeConsoleErrorArgs(['x', new Error('boom'), { a: 1 }]).message).toBe('x boom [object Object]');
+    });
+
+    it('React ErrorBoundary 的 componentStack 进入 stacks，不在 message 里留下 [object Object]', () => {
+        const err = new Error('Minified React error');
+        const info = { componentStack: '\n    at BrokenView\n    at AppErrorBoundary' };
+        const res = describeConsoleErrorArgs(['App Crash:', err, info]);
+        expect(res.message).toBe('App Crash: Minified React error');
+        expect(res.message).not.toContain('[object Object]');
+        expect(res.stacks).toContain('at BrokenView');
+    });
+
+    it('提取 DOM Event / MediaError / PostgrestError 与嵌套字符串报错，同时不泄漏包装对象的私有字段', () => {
+        expect(describeConsoleErrorArgs(['[Music] 音频播放失败', { code: 2, message: 'MEDIA_ERR_NETWORK' }]).message)
+            .toContain('音频网络读取失败');
+        expect(describeConsoleErrorArgs(['[Supabase]', { code: '42501', message: 'permission denied' }]).message)
+            .toBe('[Supabase] permission denied [42501]');
+        const wrappedStr = describeConsoleErrorArgs(['同步失败', { secretText: '私密对话', error: 'token expired' }]);
+        expect(wrappedStr.message).toBe('同步失败 token expired');
+        expect(wrappedStr.message).not.toContain('私密对话');
+
+        // Object.create(null) 不会抛 TypeError，且含 name+message 的普通业务实体不会被误当成 Error 展开外泄
+        const nullProto = Object.create(null);
+        nullProto.secret = '不能外泄';
+        expect(() => describeConsoleErrorArgs(['null-proto', nullProto])).not.toThrow();
+        expect(describeConsoleErrorArgs(['null-proto', nullProto]).message).toBe('null-proto [object Object]');
+
+        const businessWrapper = describeConsoleErrorArgs(['保存草稿失败', { draft: { name: 'Sully', message: '私密聊天正文' } }]);
+        expect(businessWrapper.message).toBe('保存草稿失败 [object Object]');
+        expect(businessWrapper.message).not.toContain('私密聊天正文');
+    });
+});
+
+describe('summarizeHtmlErrorBody', () => {
+    it('剥离内联 CSS/JS 噪声，保留网关标题与 Cloudflare Ray ID', () => {
+        const cfHtml = `<!DOCTYPE html><html><head><title>api.example.com | 502: Bad gateway</title><style>body{margin:0;background:#fff;font-family:sans-serif}</style></head><body><h1>Bad gateway</h1><span>Cloudflare Ray ID: <strong>8a1b2c3d4e5f6789</strong></span></body></html>`;
+        const summary = summarizeHtmlErrorBody(cfHtml);
+        expect(summary.headline).toContain('502: Bad gateway');
+        expect(summary.headline).toContain('Ray 8a1b2c3d4e5f6789');
+        expect(summary.detailSummary).not.toContain('font-family');
+    });
+});
+
+// iOS 安装包里没有浏览器、扩展和无痕窗口，传了 isIosPackage 的诊断文案不能再提这些。
+describe('iOS 安装包的诊断文案', () => {
+    const BROWSER_ONLY = /浏览器|扩展|无痕/;
+    const base = {
+        url: 'https://proxy.friedsully.com/api/health',
+        error: failedToFetch(),
+        online: true,
+        pageOrigin: 'https://sullyos.example.com',
+        pageProtocol: 'https:',
+    };
+    const iosDetail = (ctx: Partial<Parameters<typeof buildFetchFailureDetail>[0]>) => buildFetchFailureDetail(
+        { ...base, ...ctx },
+        { startedAt: 0, perf: { getEntriesByName: () => [] }, isIosPackage: true },
+    );
+
+    it('blocked / offline / mixed-content / 切后台 四种初判都不提浏览器', () => {
+        const texts = [
+            iosDetail({ durationMs: 43 }),
+            iosDetail({ online: false }),
+            iosDetail({ url: 'http://a.example.com/x' }),
+            iosDetail({ durationMs: 43, backgroundedDuringRequest: true, visibilityAtStart: 'visible', visibilityAtEnd: 'hidden' }),
+        ];
+        for (const text of texts) {
+            expect(text).toContain('初判:');
+            expect(text).toContain('联网状态:');
+            expect(text).not.toMatch(BROWSER_ONLY);
+        }
+        expect(texts[1]).toContain('系统报告当前离线');
+        expect(texts[3]).toContain('系统大概率直接挂起');
+    });
+
+    it('耗时线索、Resource Timing、连通性复检都不提浏览器和扩展', () => {
+        expect(readStallHint(43, 'blocked', true)).toContain('43ms');
+        expect(readStallHint(43, 'blocked', true)).not.toMatch(BROWSER_ONLY);
+        expect(readResourceTimingHint('https://a.example.com/x', {
+            startedAt: 0, perf: { getEntriesByName: () => [] }, isIosPackage: true,
+        })).not.toMatch(BROWSER_ONLY);
+        for (const verdict of ['reachable', 'unreachable', 'timeout', 'cooldown'] as const) {
+            expect(describeReachabilityProbe(verdict, 'proxy.friedsully.com', 'POST', true)).not.toMatch(BROWSER_ONLY);
+        }
+        expect(describeReachabilityProbe('unreachable', 'proxy.friedsully.com', 'GET', true)).toContain('梯子的分流规则');
+    });
+
+    it('不传参数时网页版文案照旧', () => {
+        expect(buildFetchFailureDetail({ ...base, durationMs: 43 }, { startedAt: 0, perf: { getEntriesByName: () => [] } }))
+            .toContain('浏览器扩展（广告拦截/隐私盾/脚本管理器）屏蔽了');
+        expect(readStallHint(43, 'blocked')).toContain('扩展拦截');
+        expect(describeReachabilityProbe('unreachable', 'a.example.com')).toContain('浏览器扩展（广告拦截/隐私盾）');
     });
 });

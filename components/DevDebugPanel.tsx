@@ -1,4 +1,6 @@
 import HomeCompanionDebug from './HomeCompanionDebug';
+import FakeLlmDebugSection from './FakeLlmDebugSection';
+import { createPortal } from 'react-dom';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowsClockwise, Broom, Check, ClipboardText, DownloadSimple, HardDrives, Power, Trash, Wrench, X } from '@phosphor-icons/react';
 import {
@@ -342,6 +344,29 @@ const DevDebugPanel: React.FC = () => {
             setOpfsProbeRunning(false);
         }
     };
+    // 记忆关联测试数据：真机上复现「关联表很大时导出备份」，见 docs/backup-pipeline.md。
+    const handleSeedLinks = async (amount: number | 'clear') => {
+        if (opfsProbeRunning) return;
+        setOpfsProbeRunning(true);
+        setOpfsProbeCopy('复制结果');
+        setOpfsProbeText(amount === 'clear' ? '正在清除测试关联…' : '正在写入测试关联…');
+        try {
+            const { seedMemoryLinks, clearSeededMemoryLinks } = await import('../utils/devSeedMemoryLinks');
+            const result = amount === 'clear' ? await clearSeededMemoryLinks()
+                : await seedMemoryLinks(amount, written => setOpfsProbeText(`已写入 ${written} / ${amount} 条…`));
+            setOpfsProbeText(JSON.stringify({ step: amount === 'clear' ? 'clear-seeded-links' : 'seed-links', ...result }, null, 2));
+        } catch (error: any) {
+            setOpfsProbeText(`测试关联操作失败：${error?.message || error}`);
+        } finally {
+            setOpfsProbeRunning(false);
+        }
+    };
+    const showLastSpaceBackup = async (kind: 'export' | 'restore') => {
+        const { lastUserSpaceExport, lastUserSpaceRestore } = await import('../utils/userSpaceBackup');
+        const stats = kind === 'export' ? lastUserSpaceExport() : lastUserSpaceRestore();
+        setOpfsProbeCopy('复制结果');
+        setOpfsProbeText(JSON.stringify({ step: `last-space-${kind}`, ...(stats ?? { none: true }) }, null, 2));
+    };
     const copyLog = async () => {
         const text = formatDevDebugLog();
         if (!text) return;
@@ -438,7 +463,9 @@ const DevDebugPanel: React.FC = () => {
     // 面板最大高度按「实际可视高度」算（visualViewport，避开手机动态工具栏），跟定位口径一致，超出部分中间滚动。
     const panelMaxHeight = viewport.height - FLOATING_SAFE_MARGIN * 2;
 
-    return (
+    // 面板挂在 OSProvider 里（假模型区要用 updateApiConfig），那一层带 transform，
+    // fixed 定位和层级都会被它框住，所以渲染到 body。
+    return createPortal(
         <div
             className="fixed select-none pointer-events-none"
             style={{
@@ -545,6 +572,8 @@ const DevDebugPanel: React.FC = () => {
                             checked={flags.amsg2Panel}
                             onChange={(checked) => updateFlag('amsg2Panel', checked)}
                         />
+                        <div className="h-px bg-white/10" />
+                        <FakeLlmDebugSection />
                         <div className="h-px bg-white/10" />
 
                         {/* 记录日志：总开关；打开后才露出 类型 / 记录完整 / 复制 / 下载 一整套 —— 关掉时整段收起。
@@ -682,6 +711,30 @@ const DevDebugPanel: React.FC = () => {
                                     icon={<HardDrives size={13} weight="bold" />}
                                     label="选文件测读取速度"
                                 />
+                                <LogActionButton
+                                    onClick={() => { void handleSeedLinks(1000000); }}
+                                    disabled={opfsProbeRunning}
+                                    icon={<HardDrives size={13} weight="bold" />}
+                                    label="塞 100 万条测试关联"
+                                />
+                                <LogActionButton
+                                    onClick={() => { void handleSeedLinks('clear'); }}
+                                    disabled={opfsProbeRunning}
+                                    icon={<HardDrives size={13} weight="bold" />}
+                                    label="清掉测试关联"
+                                />
+                                <LogActionButton
+                                    onClick={() => { void showLastSpaceBackup('export'); }}
+                                    disabled={opfsProbeRunning}
+                                    icon={<HardDrives size={13} weight="bold" />}
+                                    label="上次多用户导出的统计"
+                                />
+                                <LogActionButton
+                                    onClick={() => { void showLastSpaceBackup('restore'); }}
+                                    disabled={opfsProbeRunning}
+                                    icon={<HardDrives size={13} weight="bold" />}
+                                    label="上次多用户恢复的统计"
+                                />
                                 {opfsProbeText && !opfsProbeRunning && (
                                     <LogActionButton
                                         // 复制失败时剪贴板里还是上一次的内容，不说一声会让人贴出旧结果
@@ -727,7 +780,8 @@ const DevDebugPanel: React.FC = () => {
                     </div>
                 </section>
             )}
-        </div>
+        </div>,
+        document.body,
     );
 };
 

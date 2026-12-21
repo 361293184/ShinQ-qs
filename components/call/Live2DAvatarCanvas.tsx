@@ -1028,14 +1028,22 @@ const Live2DAvatarCanvas: React.FC<Live2DAvatarCanvasProps> = ({
           lastApplied[id] = next;
           lastFinal[id] = core.getParameterValueById(resolved);
         };
+        // The parameter table belongs to this loaded model. Cache misses too:
+        // custom rigs often lack several standard controls queried on every frame.
+        const parameterPresence = new Map<string, boolean>();
         const hasParameter = (id: string) => {
+          const cached = parameterPresence.get(id);
+          if (cached !== undefined) return cached;
+          let found = false;
           try {
-            for (let index = 0; index < core.getParameterCount(); index += 1) {
+            const count = core.getParameterCount(), resolved = resolveId(id);
+            for (let index = 0; index < count; index += 1) {
               const parameterId = core.getParameterId(index);
-              if (parameterId === resolveId(id) || parameterId?.isEqual?.(id)) return true;
+              if (parameterId === resolved || parameterId?.isEqual?.(id)) { found = true; break; }
             }
-          } catch { /* malformed optional parameters stay absent */ }
-          return false;
+          } catch { return false; }
+          parameterPresence.set(id, found);
+          return found;
         };
         const readParameter = (id: string): number | undefined => {
           if (!hasParameter(id)) return undefined;
@@ -1534,17 +1542,17 @@ const Live2DAvatarCanvas: React.FC<Live2DAvatarCanvasProps> = ({
         };
         // First placement must snap to saved framing, never lerp down from Pixi scale=1.
         let lastPose: CallRolePlacement | undefined;
-        let lastCorner = false, lastWidth = 0, lastHeight = 0;
+        let lastWidth = 0, lastHeight = 0;
         app.ticker.add(() => {
           if (placement && app) {
-            const { pose, corner } = placement.current;
+            const pose = placement.current;
             const { width, height } = app.screen;
-            if (pose !== lastPose || corner !== lastCorner || width !== lastWidth || height !== lastHeight) {
+            if (pose !== lastPose || width !== lastWidth || height !== lastHeight) {
               app.stage.pivot.set(width / 2, height / 2);
-              app.stage.position.set(width * ((corner ? .7 : .5) + pose.x / 100), height * ((corner ? .65 : .5) + pose.y / 100));
-              app.stage.scale.set(pose.scale * (corner ? .65 : 1));
+              app.stage.position.set(width * (.5 + pose.x / 100), height * (.5 + pose.y / 100));
+              app.stage.scale.set(pose.scale);
               app.stage.angle = pose.angle;
-              lastPose = pose; lastCorner = corner; lastWidth = width; lastHeight = height;
+              lastPose = pose; lastWidth = width; lastHeight = height;
             }
           }
           updateStage(!revealed);
@@ -1675,6 +1683,7 @@ const Live2DAvatarCanvas: React.FC<Live2DAvatarCanvasProps> = ({
           onPointerUp={event => finishTouchRegion(event, true)}
           onPointerCancel={event => finishTouchRegion(event, false)}
           data-testid="live2d-touch-region-editor"
+          data-placement-editor
           aria-label={`正在圈选${avatarTouchZoneToastLabel(touchRegionEditingZone)}触摸区域`}
         >
           <div

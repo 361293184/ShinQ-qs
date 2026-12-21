@@ -4,6 +4,8 @@ import {
     extractCallerHint,
     identifyApplicationErrorSource,
     identifyNetworkRequestSource,
+    buildIdentityErrorAdvice,
+    readConfiguredEndpointsSnapshot,
     redactRelayTokensInText,
     sanitizeUrlForLog,
     type ConfiguredEndpointSnapshot,
@@ -13,6 +15,7 @@ import {
     buildFetchFailureSystemLog,
     buildHttpErrorSystemLog,
     classifyFetchFailure,
+    isSilentHttpStatusError,
     shouldLogHttpStatusError,
     shouldProbeReachability,
     shouldShowNetworkSelfCheck,
@@ -275,6 +278,40 @@ describe('identifyNetworkRequestSource（多来源精确识别）', () => {
         });
         expect(directSync.source).toBe('主动消息 2.0 · 云端状态同步');
         expect(directSync.via).toBe('direct');
+
+        const relayedDeployBundle = identifyNetworkRequestSource({
+            url: `https://amsg-relay.friedsully.com/t/${token}/_deploy/worker.bundle.js`,
+            method: 'GET',
+            endpoints: baseEndpoints,
+        });
+        expect(relayedDeployBundle.source).toBe('主动消息 2.0 · 部署代码包拉取（经大陆中转）');
+        expect(relayedDeployBundle.via).toBe('amsg-relay');
+        expect(relayedDeployBundle.upstreamTarget).toBe('raw.githubusercontent.com');
+
+        const relayedCfApi = identifyNetworkRequestSource({
+            url: `https://amsg-relay.friedsully.com/t/${token}/_cf-api?path=%2Fuser%2Ftokens%2Fverify`,
+            method: 'POST',
+            endpoints: baseEndpoints,
+        });
+        expect(relayedCfApi.source).toBe('主动消息 2.0 · Cloudflare 部署代理（经大陆中转）');
+        expect(relayedCfApi.via).toBe('amsg-relay');
+        expect(relayedCfApi.upstreamTarget).toBe('api.cloudflare.com');
+
+        const proxyDeployBundle = identifyNetworkRequestSource({
+            url: 'https://proxy.friedsully.com/amsg-bundle?file=worker.bundle.js',
+            method: 'GET',
+            endpoints: baseEndpoints,
+        });
+        expect(proxyDeployBundle.source).toBe('主动消息 2.0 · 部署代码包代理');
+        expect(proxyDeployBundle.via).toBe('proxy-worker');
+
+        const githubDeployBundle = identifyNetworkRequestSource({
+            url: 'https://raw.githubusercontent.com/Tosd0/sullyos-workers/main/amsg/worker.bundle.js',
+            method: 'GET',
+            endpoints: baseEndpoints,
+        });
+        expect(githubDeployBundle.source).toBe('主动消息 2.0 · 部署代码包（GitHub 直连）');
+        expect(githubDeployBundle.category).toBe('amsg2');
     });
 
     it('识别主代理 Worker 下的网易云、微博、WebDAV、点单 MCP、热榜搜索等各条支线', () => {
@@ -541,5 +578,89 @@ describe('SystemLog 组装与关键排障守卫', () => {
             error: err,
             responseHeadersReceived: { status: 200, headersMs: 300 },
         })).toBe('aborted');
+    });
+
+    it('打包后的压缩 chunk 名不冒充业务模块，Safari 无首行超长报错在 detail 中完整保留', () => {
+        const minifiedCaller = 'main-7bd7a3cf.js:1:48291 <- Chat-9f12a0.js:1:920';
+        const longMsg = '请求处理失败：' + '关键诊断原因片段'.repeat(25);
+        const safariStack = '@https://friedsully.com/assets/build/main-7bd7a3cf.js:1:48291\n@https://friedsully.com/assets/build/vendor-react-112233.js:1:99';
+        const appLog = buildConsoleErrorSystemLog({
+            message: `${longMsg} [object Object]`,
+            stacks: safariStack,
+            caller: minifiedCaller,
+            ambientMeta: { appName: '音乐', charName: 'Sully' },
+        });
+        expect(appLog.source).toBe('应用报错（当前界面：音乐）');
+        expect(appLog.source).not.toContain('main-7bd7a3cf');
+        expect(appLog.source).not.toContain('object Object');
+        expect(appLog.detail).toContain(longMsg);
+
+        const wrappedStack = [
+            'Error',
+            '    at n (https://friedsully.com/assets/build/main-7bd7a3cf.js:1:10)',
+            '    at r (https://friedsully.com/assets/build/main-7bd7a3cf.js:1:20)',
+            '    at a (https://friedsully.com/assets/build/vendor-react-112233.js:1:30)',
+            '    at playSong (https://friedsully.com/assets/build/MusicApp-abc123.js:2:400)',
+        ].join('\n');
+        expect(extractCallerHint(wrappedStack, { skipTopFrames: 2 })).toBe('playSong (assets/build/MusicApp-abc123.js:2:400)');
+    });
+
+    it('读取真实 ApiPreset 嵌套 config.baseUrl 与 aetheros.mcp.servers，并按前后台区分 HTTP 静默入池', () => {
+        const store = new Map<string, string>([
+            ['os_api_presets', JSON.stringify([{ id: 'p1', name: '嵌套预设', config: { baseUrl: 'https://nested.preset.example/v1', model: 'm' } }])],
+            ['aetheros.mcp.servers', JSON.stringify([{ id: 's1', name: '搜索MCP', url: 'https://mcp.search.example/sse' }])],
+        ]);
+        const snap = readConfiguredEndpointsSnapshot({ getItem: (k: string) => store.get(k) ?? null });
+        expect(snap.apiPresets).toEqual([{ name: '嵌套预设', baseUrl: 'https://nested.preset.example/v1' }]);
+        expect(snap.mcpServers).toEqual([{ name: '搜索MCP', url: 'https://mcp.search.example/sse', proxyUrl: undefined }]);
+
+        const musicId = identifyNetworkRequestSource({ url: 'https://proxy.friedsully.com/netease/song/url', method: 'POST', endpoints: baseEndpoints });
+        expect(shouldLogHttpStatusError({ status: 502, identity: musicId, method: 'POST' })).toBe(true);
+        expect(isSilentHttpStatusError({ status: 502, identity: musicId, ambientMeta: { appName: '音乐' } })).toBe(false);
+        expect(isSilentHttpStatusError({ status: 502, identity: musicId, ambientMeta: { appName: '消息' } })).toBe(true);
+
+        const amsgSyncId = identifyNetworkRequestSource({ url: 'https://sullyos-amsg.louis810.workers.dev/state', method: 'POST', endpoints: baseEndpoints });
+        expect(shouldLogHttpStatusError({ status: 500, identity: amsgSyncId, method: 'POST' })).toBe(true);
+        expect(isSilentHttpStatusError({ status: 500, identity: amsgSyncId, ambientMeta: { appName: '消息' } })).toBe(true);
+
+        const amsgCapProbe = identifyNetworkRequestSource({ url: 'https://sullyos-amsg.louis810.workers.dev/capabilities', method: 'GET', endpoints: baseEndpoints });
+        expect(shouldLogHttpStatusError({ status: 404, identity: amsgCapProbe, method: 'GET' })).toBe(false);
+    });
+});
+
+// iOS 安装包里没有浏览器，传了 isIosPackage 的影响范围和切后台提示不能再提浏览器。
+describe('iOS 安装包的来源提示', () => {
+    const urls = [
+        'https://amsg-relay.friedsully.com/t/abcdefghijklmnopqrstuvwxyz/sullyos-amsg.louis810.workers.dev/instant-chat',
+        'https://sullyos-amsg.louis810.workers.dev/client-state',
+        'https://mcp.amap.com/sse',
+    ];
+
+    it('中转、直连 Worker、直连 MCP 三条影响范围不提浏览器，不传参数时照旧', () => {
+        for (const url of urls) {
+            const ios = identifyNetworkRequestSource({ url, method: 'POST', endpoints: baseEndpoints, isIosPackage: true });
+            const web = identifyNetworkRequestSource({ url, method: 'POST', endpoints: baseEndpoints });
+            expect(ios.impactHint).toContain('应用');
+            expect(ios.impactHint).not.toMatch(/浏览器|扩展|无痕/);
+            expect(web.impactHint).toContain('浏览器');
+            expect(ios.impactHint?.replace('应用', '浏览器')).toBe(web.impactHint);
+        }
+    });
+
+    it('切后台断连的建议不提浏览器', () => {
+        const identity = identifyNetworkRequestSource({ url: urls[1], endpoints: baseEndpoints, isIosPackage: true });
+        const ios = buildIdentityErrorAdvice({ identity, failureKind: 'blocked', backgroundedDuringRequest: true, isIosPackage: true });
+        expect(ios?.action).not.toMatch(/浏览器|扩展|无痕/);
+        expect(buildIdentityErrorAdvice({ identity, failureKind: 'blocked', backgroundedDuringRequest: true })?.action)
+            .toBe('移动端浏览器进入后台或锁屏时会切断进行中的请求，请保持页面在前台重试一次。');
+    });
+
+    it('经 buildFetchFailureSystemLog 自行识别来源时也带上参数', () => {
+        const { log } = buildFetchFailureSystemLog({
+            url: urls[2], method: 'POST', error: new TypeError('Failed to fetch'), startedAtPerf: 0,
+            endpoints: baseEndpoints, online: true, pageOrigin: 'https://sullyos.example.com', pageProtocol: 'https:',
+            perf: { getEntriesByName: () => [] }, isIosPackage: true,
+        });
+        expect(`${log.detail}\n${log.advice?.action ?? ''}`).not.toMatch(/浏览器|无痕/);
     });
 });

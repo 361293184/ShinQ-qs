@@ -274,7 +274,8 @@ const VRMVideoCallStage: React.FC<VRMVideoCallStageProps> = ({
       gesture.pointers.forEach(pointer => { pointer.maxDistance = Number.POSITIVE_INFINITY; });
     }
     // Keep mobile pointer capture on the touched canvas inside the placement layer.
-    if (!rolePlacement || event.pointerType !== 'touch') event.currentTarget.setPointerCapture?.(event.pointerId);
+    const placementMouse = event.pointerType === 'mouse' && (event.target as Element).closest('.call-placement-host');
+    if (!placementMouse && (!rolePlacement || event.pointerType !== 'touch')) event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const handleStagePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const gesture = gestureRef.current;
@@ -288,14 +289,14 @@ const VRMVideoCallStage: React.FC<VRMVideoCallStageProps> = ({
       maxDistance: Math.max(previous.maxDistance, moved),
       maxPressure: Math.max(previous.maxPressure, Math.max(0, Math.min(1, event.pressure || 0))),
     });
+    if (!canAdjustFraming || (rolePlacement && (event.pointerType === 'touch' || event.pointerType === 'mouse'))) return;
     const rect = stageBoxRef.current?.getBoundingClientRect();
     if (!rect || !rect.width || !rect.height) return;
-    if (rolePlacement && event.pointerType === 'touch') return;
-    if (gesture.pointers.size === 1 && canAdjustFraming) {
+    if (gesture.pointers.size === 1) {
       const dx = event.clientX - previous.x;
       const dy = event.clientY - previous.y;
       if (dx || dy) applyFraming(current => ({ ...current, offsetX: current.offsetX + dx / rect.width, offsetY: current.offsetY + dy / rect.height }));
-    } else if (gesture.pointers.size === 2 && canAdjustFraming) {
+    } else if (gesture.pointers.size === 2) {
       const [a, b] = [...gesture.pointers.values()];
       const dist = Math.hypot(a.x - b.x, a.y - b.y);
       if (gesture.pinchDist > 1 && dist > 1) {
@@ -331,7 +332,8 @@ const VRMVideoCallStage: React.FC<VRMVideoCallStageProps> = ({
       const durationMs = Math.max(0, window.performance.now() - pointer.startedAt);
       if (x < 0 || y < 0 || x > rect.width || y > rect.height) return;
       const nonce = Date.now() + Math.random();
-      screenTouch.current = rolePlacement ? { nonce, normalizedX: screenX / rect.width, normalizedY: screenY / rect.height } : undefined;
+      const surface = event.currentTarget.closest('[data-call-touch-surface]')?.getBoundingClientRect() ?? rect;
+      screenTouch.current = rolePlacement ? { nonce, normalizedX: (event.clientX - surface.left) / surface.width, normalizedY: (event.clientY - surface.top) / surface.height } : undefined;
       setTouchRequest({
         nonce,
         x,
@@ -479,7 +481,7 @@ const VRMVideoCallStage: React.FC<VRMVideoCallStageProps> = ({
       {hasRenderableAvatar ? (
         <div
           ref={stageBoxRef}
-          className="absolute inset-0 touch-none"
+          className="call-model-plane absolute inset-0 touch-none"
           style={{
             animation: companionMode
               ? 'companion-stage-fade 180ms ease-out both'

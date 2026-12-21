@@ -11,7 +11,9 @@ import { canAnalyzeVoiceSource, isVoiceAudioPriming, primeVoiceAudio, voicePlayb
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Microphone, SpeakerHigh, SpeakerSlash, PhoneDisconnect, Translate, Gear, Clock, CaretLeft, CaretRight, Phone, VideoCamera, VideoCameraSlash, Cube, FolderOpen, FileZip, Moon, Sun, Check, ArrowsClockwise } from '@phosphor-icons/react';
 import { useOS } from '../context/OSContext';
+import { resolveAuxiliaryApi } from '../utils/apiSlots';
 import { extractContent, safeFetchJson } from '../utils/safeApi';
+import { formatUnknownError } from '../utils/errorSelfCheck';
 import { minimaxFetch } from '../utils/minimaxEndpoint';
 import { resolveMiniMaxApiKey } from '../utils/minimaxApiKey';
 import { getCachedTts, saveCachedTts } from '../utils/ttsCache';
@@ -25,12 +27,11 @@ import { canSynthesizeSpeech, stripTtsMarkupForDisplay, synthesizeSpeechDetailed
 import { CANTONESE_VOICE_SUPPORT_NOTE, VOICE_LANGUAGE_OPTIONS, voiceLanguageAnalyticsValue } from '../utils/voiceLanguage';
 import {
   startStt,
-  isSttSupported,
+  isAudioRecordingSupported,
   resolveSttProvider,
   isSttProviderConfigured,
   getSttProviderLabel,
   STT_PROVIDER_OPTIONS,
-  sttProviderSelection,
   type SttSession,
 } from '../utils/speechToText';
 import { ContextBuilder } from '../utils/context';
@@ -138,6 +139,9 @@ import { useLocalBackHandler } from '../hooks/useLocalBackHandler';
 import { IncrementalCallSpeech } from '../utils/incrementalCallSpeech';
 import { streamElevenLabsSpeech, type StreamedVoice } from '../utils/elevenLabsStream';
 import { getVoiceFavorite, removeVoiceFavorite, saveVoiceFavorite } from '../utils/voiceFavorites';
+import { useConfirmDialog } from '../hooks/useConfirmDialog';
+import AppLockScreen from '../components/os/AppLockScreen';
+import { findAppLock, readAppLockSettings, useAppLocks } from '../utils/appLock';
 type CallState = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'ended' | 'error';
 type CallMode = 'voice' | 'video';
 type VideoCallLayout = 'stage' | 'story' | 'mini';
@@ -175,7 +179,7 @@ const CALL_SETUP_GUIDE_KEY = 'sully-call-setup-guide-v2';
 // user's “接通” gesture primes iOS media playback before the async TTS response arrives.
 const SILENT_CALL_AUDIO_DATA_URL = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQQAAACAgICA';
 const VIDEO_CALL_LAYOUTS: Array<{ id: VideoCallLayout; name: string; hint: string }> = [
-  { id: 'stage', name: '沉浸', hint: '角色最大，聊天收成字幕' },
+  { id: 'stage', name: '沉浸', hint: '展开角色画面，聊天收成字幕' },
   { id: 'story', name: '剧情', hint: '角色与完整对话均衡展示' },
   { id: 'mini', name: '轻巧', hint: '缩小舞台，留更多聊天空间' },
 ];
@@ -202,7 +206,7 @@ const loadUserCameraPreviewSize = (): UserCameraPreviewSize => {
 };
 const buildMiniMaxErrorMessage = (rawMessage: string, traceId?: string): string => {
   const msg = (rawMessage || '').trim();
-  if (/insufficient\s*balance/i.test(msg)) return 'MiniMax 余额不足，请到 MiniMax 控制台充值后重试。';
+  if (/insufficient\s*balance/i.test(msg)) return 'MiniMax 账号余额不足。';
   if (/login\s*fail/i.test(msg) || /authorization/i.test(msg)) return 'MiniMax 鉴权失败，请检查 MiniMax Key 是否正确、是否有权限。';
   return traceId ? `${msg}（trace_id: ${traceId}）` : msg;
 };
@@ -492,9 +496,16 @@ ${currentVoiceActingGuide()}
   return [coreContext, timeContext, callPrompt, voiceLangPrompt].filter(Boolean).join('\n\n');
 };
 const CallApp: React.FC = () => {
-  const { closeApp, openApp, characters, activeCharacterId, addToast, apiConfig, updateApiConfig, userProfile: baseUserProfile, customThemes, suspendCall, suspendedCall, clearSuspendedCall, updateCharacter, characterGroups, groups, realtimeConfig, memoryPalaceConfig } = useOS();
+  const { closeApp, openApp, characters, activeCharacterId, addToast, apiConfig, apiPresets, updateApiConfig, userProfile: baseUserProfile, customThemes, suspendCall, suspendedCall, clearSuspendedCall, updateCharacter, characterGroups, groups, realtimeConfig, memoryPalaceConfig } = useOS();
+  const { requestConfirm, confirmDialog } = useConfirmDialog({ portal: true });
 
   const [viewMode, setViewMode] = useState<ViewMode>('role-select');
+  // 联系人被锁、设置里勾了「同时拦电话」时，只在拨出那一步拦；恢复挂起的通话不经过拨出，照常接回。
+  const appLocks = useAppLocks();
+  const [blockedCallCharId, setBlockedCallCharId] = useState<string | null>(null);
+  const callLockFor = (charId?: string | null) => charId && readAppLockSettings().chatAlsoCall ? findAppLock(appLocks, 'chat', charId, Date.now()) : null;
+  const blockedCallLock = blockedCallCharId ? findAppLock(appLocks, 'chat', blockedCallCharId, Date.now()) : null;
+  useEffect(() => { if (blockedCallCharId && !blockedCallLock) setBlockedCallCharId(null); }, [blockedCallCharId, blockedCallLock]);
   useAppShortcut(ShortcutAppID.Call, intent => {
     if (callState !== 'idle') { addToast('请先结束当前通话，再切换快捷入口', 'info'); return; }
     const index = characters.findIndex(c => c.id === intent.characterId);
@@ -547,7 +558,6 @@ const CallApp: React.FC = () => {
   const [isTranscribing, setIsTranscribing] = useState(false);
   const sttSessionRef = useRef<SttSession | null>(null);
   const activeSttProvider = resolveSttProvider(apiConfig);
-  const sttSupported = useMemo(() => isSttSupported(apiConfig), [apiConfig]);
   const [audioUrl, setAudioUrl] = useState<string>('');
   const [traceId, setTraceId] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -746,6 +756,13 @@ const CallApp: React.FC = () => {
     input.click();
   };
   const removeFakeUserCameraImage = async () => {
+    const confirmed = await requestConfirm({
+      title: '移除虚拟摄像头图片？',
+      message: '确定移除当前保存的虚拟摄像头静态图片吗？',
+      confirmText: '移除',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
     const previous = fakeUserCameraRef;
     setFakeUserCameraRef('');
     try { localStorage.removeItem(FAKE_USER_CAMERA_IMAGE_KEY); } catch { /* private WebView */ }
@@ -856,7 +873,11 @@ const CallApp: React.FC = () => {
   const vrmExpressionsRef = useRef<string[]>([]);
   const selectedChar = useMemo(() => characters.find(c => c.id === selectedCharId) || null, [characters, selectedCharId]);
   const userProfile = useMemo(() => selectedChar ? resolveCharacterUser(baseUserProfile, selectedChar) : baseUserProfile, [baseUserProfile, selectedChar]);
-  const roleCamera = useRoleCamera(selectedChar);
+  const roleCamera = useRoleCamera(selectedChar, next => {
+    if (selectedChar) updateCharacter(selectedChar.id, current => ({
+      companionAvatar: { version: 1, source: 'model', ...current.companionAvatar, videoCallCameraChoice: next === 'configured' ? undefined : next },
+    }));
+  });
   const placement = {
     value: normalizePlacement(selectedChar?.companionAvatar?.callPlacements?.video),
     save: (value: CallRolePlacement) => {
@@ -954,7 +975,7 @@ const CallApp: React.FC = () => {
     audioFeedRef.current = null;
   }, []);
 
-  const { chooseAvatarModel, chooseLive2DDirectory, chooseStaticAvatarImage, chooseVideoAvatarSource, avatarImportOverlay, vroidBetaOverlay } =
+  const { chooseAvatarModel, chooseLive2DDirectory, chooseStaticAvatarImage, chooseVideoAvatarSource, avatarImportOverlay, vroidBetaOverlay, confirmDialog: avatarConfirmDialog } =
     useCallAvatarSetup(selectedChar, () => setCallMode('video'), format => {
       if (format === 'live2d') {
         setLive2DWardrobeOnboarding(true);
@@ -1094,7 +1115,7 @@ const CallApp: React.FC = () => {
       const data = await response.json();
       const statusCode = data?.base_resp?.status_code;
       if (!response.ok || (typeof statusCode === 'number' && statusCode !== 0)) {
-        throw new Error(buildMiniMaxErrorMessage(data?.base_resp?.status_msg || `调用失败（HTTP ${response.status}）`, data?.trace_id));
+        throw new Error(buildMiniMaxErrorMessage(formatUnknownError(data, '') || `调用失败（HTTP ${response.status}）`, data?.trace_id));
       }
 
       const rawAudio = data?.data?.audio;
@@ -1258,8 +1279,12 @@ const CallApp: React.FC = () => {
       trackEvent('切换语音输入', { action: 'stop' });
       return;
     }
-    if (!sttSupported) {
-      addToast('当前环境不支持语音输入，可在「设置 → 其他 API」配置豆包、ElevenLabs、鱼声 Fish 或 MiniMax 语音识别', 'info');
+    if (!activeSttProvider) {
+      addToast('请先在「设置 → 语音与写歌」填写平台 Key，并选择通话语音转文字平台', 'info');
+      return;
+    }
+    if (!isAudioRecordingSupported()) {
+      addToast('当前环境不支持麦克风录音，请检查浏览器权限或使用 HTTPS 访问', 'info');
       return;
     }
     try {
@@ -1272,7 +1297,7 @@ const CallApp: React.FC = () => {
         {
           onPartial: (t) => setDraftInput(draftPrefix + t),
           onFinal: (t) => {
-            if (providerAtStart === 'browser' || providerAtStart === 'doubao') {
+            if (providerAtStart === 'doubao') {
               setDraftInput(draftPrefix + t);
             } else {
               setDraftInput(prev => (prev.trim() ? `${prev.trim()} ${t}` : t));
@@ -1466,6 +1491,7 @@ const CallApp: React.FC = () => {
   };
   const beginSelectedCall = (cameraMode: UserCameraMode = 'off') => {
     closeCallSetupGuide();
+    if (callLockFor(selectedChar?.id)) { setBlockedCallCharId(selectedChar!.id); return; }
     resetCurrentCall();
     primeCallAudioFromGesture();
     setViewMode('in-call');
@@ -1581,12 +1607,8 @@ const CallApp: React.FC = () => {
   );
 
   const resolvePerformanceDirectorApi = (character: CharacterProfile) => {
-    // 与情绪 Buff 完全复用同一套 API 选择规则：角色单独配了就用副 API，
-    // 没有单独配置则回退主 API。
-    const configuredEmotionApi = character.emotionConfig?.api;
-    return configuredEmotionApi?.baseUrl
-      ? configuredEmotionApi
-      : { baseUrl: apiConfig.baseUrl, apiKey: apiConfig.apiKey, model: apiConfig.model };
+    // 与情绪 Buff 复用同一套全局副 API 选择与回退规则（支持预设 ID 实时联动与 Anthropic 原生接口）。
+    return resolveAuxiliaryApi(apiConfig.emotionApi ?? character.emotionConfig?.api, apiConfig, apiPresets);
   };
 
   const buildLocalPerformancePersona = (character: CharacterProfile): string => {
@@ -1633,7 +1655,7 @@ const CallApp: React.FC = () => {
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${directorApi.apiKey || 'sk-none'}` },
           body: JSON.stringify({
             model: directorApi.model,
-            messages: (await ContextBuilder.buildCharacterRequest(characterContextInput, [{ role: 'user', content: prompt }])),
+            messages: (await ContextBuilder.buildCharacterRequest({ ...characterContextInput, scene: 'offline.call' }, [{ role: 'user', content: prompt }])),
             temperature: 0.25,
             max_tokens: AVATAR_PERFORMANCE_PERSONA_MAX_TOKENS,
             stream: false,
@@ -1782,8 +1804,10 @@ ${sentencePlan}`;
       }
       const snapshotHistory = prepareUserCameraSnapshot(messages, userCameraSnapshot);
       const characterContext = selectedChar ? (await ContextBuilder.buildCharacterContext({
+        scene: 'offline.call',
         char: selectedChar, user: userProfile, history: snapshotHistory.messages,
-        timeOptions: { conversational: true, includeUserLocation: true },
+        // 通话隔着手机，跟私聊一样带「对方那边几点」。
+        timeOptions: { conversational: true, includeUserLocation: true, includeUserClock: true },
         instructions: core => buildCallPrompt(userName, selectedChar.name, core, voiceLang || undefined, callMode, resolveCharTimeZone(selectedChar)),
       })) : null;
       const baseCallPrompt = characterContext?.coreContext
@@ -2649,6 +2673,13 @@ ${sentencePlan}`;
     if (idx <= 0) return;
     const prevUser = bubbles[idx - 1];
     if (!prevUser || prevUser.role !== 'user') return;
+    const confirmed = await requestConfirm({
+      title: '换个说法？',
+      message: '将重新生成这句回复，并覆盖当前的台词和语音。',
+      confirmText: '重新生成',
+      variant: 'warning',
+    });
+    if (!confirmed) return;
     try {
       setRerollingBubbleId(bubble.id);
       setCallState('thinking');
@@ -2869,6 +2900,7 @@ ${sentencePlan}`;
     addToast('视频背景已更新', 'success');
   };
 
+  if (blockedCallLock) return <AppLockScreen lock={blockedCallLock} onBack={() => setBlockedCallCharId(null)} />;
   if (viewMode === 'role-select') {
     const groupChars = filterCharactersByGroup(characters, characterGroups, roleGroupId);
     const totalPages = Math.max(1, Math.ceil(groupChars.length / ROLES_PER_PAGE));
@@ -2877,7 +2909,7 @@ ${sentencePlan}`;
     return (
       <div className={`relative h-full w-full bg-gradient-to-b text-white flex flex-col overflow-hidden ${lightTheme ? 'sully-call-light from-[#f5f2fd] via-[#eef0f8] to-[#e9ecf5]' : 'from-[#140d28] via-[#0a0613] to-[#05030c]'}`}>
         {lightTheme && <style>{CALL_LIGHT_THEME_CSS}</style>}
-        {avatarImportOverlay}
+        {avatarImportOverlay}{avatarConfirmDialog}
         {vroidBetaOverlay}
         {showCallSetupGuide && (
           <CallSetupGuide
@@ -2918,10 +2950,10 @@ ${sentencePlan}`;
             onSttProviderChange={provider => {
               if (!isSttProviderConfigured(provider, apiConfig)) {
                 const opt = STT_PROVIDER_OPTIONS.find(o => o.id === provider);
-                addToast(`${opt?.keyHint || '请先填写对应 Key'}（可在「设置 → 其他 API」配置）`, 'info');
+                addToast(`${opt?.keyHint || '请先填写对应 Key'}（可在「设置 → 语音与写歌」配置）`, 'info');
                 return;
               }
-              updateApiConfig(sttProviderSelection(provider, apiConfig));
+              updateApiConfig({ sttProvider: provider });
               addToast(`语音转文字已切到 ${getSttProviderLabel(provider)}`, 'success');
             }}
             accentColor={accentColor}
@@ -3218,6 +3250,7 @@ ${sentencePlan}`;
             />
           </div>
         )}
+        {confirmDialog}
       </div>
     );
   }
@@ -3344,7 +3377,9 @@ ${sentencePlan}`;
         </div>
         <button
           onClick={() => {
-            setSelectedCharId(recordDetail.characterId || selectedCharId);
+            const redialCharId = recordDetail.characterId || selectedCharId;
+            if (callLockFor(redialCharId)) { setBlockedCallCharId(redialCharId); return; }
+            setSelectedCharId(redialCharId);
             resetCurrentCall();
             primeCallAudioFromGesture();
             setCallStartedAt(Date.now());
@@ -3404,7 +3439,7 @@ ${sentencePlan}`;
         [data-call-video-layout][data-composing] [data-call-composer] > :first-child { background: #24252b; color: white; }
         @media (prefers-reduced-motion: reduce) { .sully-video-stage-shell, .sully-call-video-subtitle, .sully-camera-emotion-readout { animation-duration:.01ms!important; transition-duration:.01ms!important; } }
       `}</style>
-      {avatarImportOverlay}
+      {avatarImportOverlay}{avatarConfirmDialog}
       {vroidBetaOverlay}
       {/* blurred character art */}
       <div
@@ -3487,14 +3522,14 @@ ${sentencePlan}`;
       </div>
       {/* 视频取景保持尺寸。语音通话头像仍沿用 .sully-call-hero 的键盘收起规则。 */}
       {callMode === 'video' ? (
-        <div className={`sully-stage-dark sully-video-stage-shell relative px-2 pb-2 pt-2 ${videoCallLayout === 'stage' ? 'flex-1 min-h-0' : 'shrink-0'} ${videoStageSize}`}>
+        <div data-call-touch-surface className={`sully-stage-dark sully-video-stage-shell relative px-2 pb-2 pt-2 ${videoCallLayout === 'stage' ? 'flex-1 min-h-0' : 'shrink-0'} ${videoStageSize}`}>
           <span className="pointer-events-none absolute left-3 top-3 z-20 h-8 w-8 rounded-tl-[1.8rem] border-l border-t" style={{ borderColor: `${accentColor}aa` }} aria-hidden />
           {userCameraMode === 'off' && <span className="pointer-events-none absolute right-3 top-3 z-20 h-8 w-8 rounded-tr-[1.8rem] border-r border-t" style={{ borderColor: `${accentColor}aa` }} aria-hidden />}
           <span className="pointer-events-none absolute bottom-3 left-3 z-20 text-[8px]" style={{ color: accentColor }} aria-hidden>✦</span>
           <span className="pointer-events-none absolute bottom-3 right-3 z-20 text-[7px] text-white/55" aria-hidden>✦</span>
           {/* The action editor owns its own WebGL preview; suspend this one. */}
           {roleCamera.view === 'off' || roleCamera.view === 'chibi' ? (
-            <div className="relative flex h-full min-h-28 items-center justify-center overflow-hidden rounded-3xl bg-[#201e26] text-sm text-white/60">
+            <div className="call-role-only relative flex h-full min-h-0 items-center justify-center overflow-hidden rounded-3xl bg-[#201e26] text-sm text-white/60">
               {roleCamera.view === 'chibi' ? <RolePlacementLayer key={selectedChar?.id} control={placement}>
                 <TokenImg value={roleChibi(selectedChar)!} alt="角色 Chibi" className="h-full max-h-full w-full object-contain" />
               </RolePlacementLayer> : '角色镜头已关闭'}
@@ -3806,7 +3841,7 @@ ${sentencePlan}`;
           {!sendingBusy && pendingCallRetryText && !draftInput.trim() && <div className="text-[10px] text-amber-200/70 mt-1 px-1">上一句话还没得到回复，点击重试即可继续</div>}
           {isListening && (
             <div className="text-[10px] text-white/45 mt-1 px-1 animate-pulse">
-              {activeSttProvider === 'browser' || activeSttProvider === 'doubao'
+              {activeSttProvider === 'doubao'
                 ? '正在聆听，点麦克风结束'
                 : `正在录音（${getSttProviderLabel(activeSttProvider)}），说完再点一下麦克风转成文字`}
             </div>
@@ -3913,7 +3948,21 @@ ${sentencePlan}`;
               <button onClick={() => void applyBgUrlInput()} className="keep-white shrink-0 px-4 rounded-xl text-sm font-medium text-white transition active:scale-95" style={{ backgroundColor: accentColor }}>使用</button>
             </div>
             {selectedChar?.videoCallBackground && (
-              <button onClick={() => { void applyStageBackground(undefined); setShowBgPicker(false); addToast('已恢复默认背景', 'success'); }} className="w-full py-2 text-xs text-white/45 transition active:opacity-60">
+              <button
+                onClick={async () => {
+                  const confirmed = await requestConfirm({
+                    title: '恢复默认背景？',
+                    message: '将移除当前自定义视频通话背景并恢复默认画面。',
+                    confirmText: '恢复默认',
+                    variant: 'warning',
+                  });
+                  if (!confirmed) return;
+                  await applyStageBackground(undefined);
+                  setShowBgPicker(false);
+                  addToast('已恢复默认背景', 'success');
+                }}
+                className="w-full py-2 text-xs text-white/45 transition active:opacity-60"
+              >
                 恢复默认背景
               </button>
             )}
@@ -4012,6 +4061,7 @@ ${sentencePlan}`;
         </div>
       )}
       </div>
+      {confirmDialog}
     </div>
   );
 };

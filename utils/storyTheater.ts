@@ -10,11 +10,12 @@ import type {
     StoryTheaterPresetPrompt,
     UserProfile,
 } from '../types';
-import nightScreeningV627 from '../assets/presets/night-screening-v6.14.sully.json';
+import nightScreening from '../assets/presets/night-screening-v6.14.sully.json';
 import {
     type WorldbookScanMessage,
 } from './worldbook';
 import { shareOrDownloadFile } from './shareExport';
+import { IS_IOS_PACKAGE } from './iosPackage';
 import { hasReliableMessageTimestamp } from './storyTheaterTimeline';
 
 export type StoryApiRole = 'system' | 'user' | 'assistant';
@@ -517,11 +518,28 @@ const mergeNightScreeningBackstageAndDebts = (document: StoryTheaterPresetDocume
     };
 };
 
+/**
+ * iOS 安装包的内置默认：镜头轴停在含蓄档（M0，关键处切镜）。预设里只有镜头轴决定相处场景写到多细，
+ * 所以只动这一轴的默认值；三档都留着，照常切换。已保存的剧情快照和用户自己的预设不经过这里。
+ * 取舍见 docs/ios-package.md「内置剧情预设」。
+ */
+export const tightenNightScreeningForIosPackage = (document: StoryTheaterPresetDocument): StoryTheaterPresetDocument => ({
+    ...document,
+    prompts: document.prompts.map(prompt => {
+        if (prompt.id === 'nmj-v69-intimacy-camera-m0') return { ...prompt, enabled: true, name: prompt.name.replace('｜备选', '｜默认') };
+        if (prompt.id === 'nmj-v69-intimacy-camera-m1') return { ...prompt, enabled: false, name: prompt.name.replace('｜默认', '｜备选') };
+        if (prompt.id === 'nmj-v69-intimacy-camera-note') return { ...prompt, content: prompt.content.replace('默认 M1', '默认 M0') };
+        return prompt;
+    }),
+});
+
+const nightScreeningDocument = mergeNightScreeningBackstageAndDebts(normalizeDocument(nightScreening, '糯米鸡｜夜班放映室 V6.30'));
+
 export const BUILTIN_NIGHT_SCREENING_PRESET: StoryTheaterPreset = {
     id: 'builtin-night-screening',
-    name: '糯米鸡｜夜班放映室 V6.27',
+    name: '糯米鸡｜夜班放映室 V6.30',
     format: 'sullyos-story-preset',
-    document: mergeNightScreeningBackstageAndDebts(normalizeDocument(nightScreeningV627, '糯米鸡｜夜班放映室 V6.27')),
+    document: IS_IOS_PACKAGE ? tightenNightScreeningForIosPackage(nightScreeningDocument) : nightScreeningDocument,
     builtIn: true,
     createdAt: 0,
     updatedAt: 0,
@@ -532,24 +550,9 @@ export const withBuiltInStoryPresets = (presets: StoryTheaterPreset[]): StoryThe
     ...presets.filter(preset => !preset.id.startsWith('builtin-night-screening')),
 ];
 
-/**
- * 快捷设置历史上保存的是整份内置文档。升级内置预设时只继承同 ID 条目的
- * 开关选择，正文与新增模块始终使用最新版；自建预设仍完整保留用户内容。
- */
-export const resolveStoryPresetDocument = (
-    preset: StoryTheaterPreset,
-    override?: StoryTheaterPresetDocument,
-): StoryTheaterPresetDocument => {
-    if (!override) return preset.document;
-    if (!preset.builtIn) return override;
-    const enabledById = new Map(override.prompts.map(prompt => [prompt.id, prompt.enabled]));
-    return {
-        ...preset.document,
-        prompts: preset.document.prompts.map(prompt => enabledById.has(prompt.id)
-            ? { ...prompt, enabled: enabledById.get(prompt.id) === true }
-            : prompt),
-    };
-};
+/** 本剧情已保存的预设是完整快照；只有仅存 ID 的剧情才读取库内版本。 */
+export const resolveStoryPresetDocument = (preset: StoryTheaterPreset, snapshot?: StoryTheaterPresetDocument): StoryTheaterPresetDocument =>
+    snapshot ?? preset.document;
 
 export const parseStoryTheaterPreset = (rawText: string, sourceFileName: string, now: number = Date.now()): StoryTheaterPreset => {
     if (rawText.length > 5 * 1024 * 1024) throw new Error('预设超过 5 MB，请先移除内嵌素材或脚本数据');
@@ -603,7 +606,7 @@ const STORY_PRESET_GROUP_SPECS = [
     { key: 'input', label: '输入处理', description: '长片意识、转述、回放与即时接戏', start: 'nmj-v64-section-input-start', end: 'nmj-v64-section-input-end' },
     { key: 'sources', label: '角色与世界', description: '角色卡、世界书、你的身份、场景、示例与历史', start: 'nmj-v64-section-sources-start', end: 'nmj-v64-section-sources-end', protected: true },
     { key: 'story', label: '人物与剧情', description: '人物发动机、证据门、推进、对白与纠偏', start: 'nmj-v64-section-story-start', end: 'nmj-v64-section-story-end' },
-    { key: 'tone', label: '文风与张力', description: '文风、场景张力、亲密镜头与叠加仲裁', start: 'nmj-v64-section-style-start', end: 'nmj-v64-section-arbitration-end' },
+    { key: 'tone', label: '文风与张力', description: '文风、场景张力、相处场景与叠加仲裁', start: 'nmj-v64-section-style-start', end: 'nmj-v64-section-arbitration-end' },
     { key: 'camera', label: '镜头与关系', description: '人称、执笔权与多角色 U→C 关系温度', start: 'nmj-v64-section-camera-start', end: 'nmj-v65-section-affinity-end' },
     { key: 'output', label: '语言与输出', description: '语言、篇幅、场景条、幕后与余波、世界线', start: 'nmj-v64-section-language-start', end: 'nmj-v64-section-output-end' },
     { key: 'extras', label: '幕间与选项', description: '小剧场、边角频道与回复方向', start: 'nmj-v64-section-theater-start', end: 'nmj-v64-section-choices-end' },
@@ -1052,6 +1055,11 @@ export const compileStoryPreset = (input: {
         }
         if (!prompt.enabled || prompt.section) continue;
         let raw = prompt.content;
+        // Leave saved documents intact. Omit the retired school-setting instruction
+        // when sending a historical built-in snapshot.
+        if (preset?.builtIn && prompt.id === 'nmj-v69-intimacy-control') {
+            raw = raw.replace(/，也不把校园、制服、同学关系或青涩气质[^。\n]*。/g, '。');
+        }
         if (prompt.marker) {
             if (injectedMarkers.has(prompt.marker)) continue;
             injectedMarkers.add(prompt.marker);

@@ -12,10 +12,13 @@
  *     return CORS headers).
  */
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { formatUnknownError } from './errorSelfCheck';
+import { summarizeHtmlErrorBody } from './networkFailureDiagnosis';
 
 import { CloudBackupConfig, CloudBackupFile } from '../types';
 import { BackupSpaceError, DownloadedBackup, receiveBackupDownload } from './backupDownload';
 import { getProxyWorkerUrl } from './proxyWorker';
+import { formatTraceBytes, startStepTrace, type StepTraceWriter } from './taskTrace';
 import { blobToBase64 } from './githubClient';
 
 // 经 CF Worker 代理上传（web 路径）的请求体上限。Cloudflare Worker 免费版单次请求体约 100MB，
@@ -164,15 +167,23 @@ export const testConnection = async (config: CloudBackupConfig): Promise<{ ok: b
         });
 
         if (res.status === 207 || res.status === 200) return { ok: true, message: '连接成功' };
-        if (res.status === 401) return { ok: false, message: '认证失败：请检查用户名和密码' };
+        if (res.status === 401) return { ok: false, message: '认证失败：请检查用户名和应用密码 (HTTP 401)' };
+        if (res.status === 403) return { ok: false, message: '权限不足：请检查应用密码读写权限或备份路径 (HTTP 403)' };
         if (res.status === 404) {
             const mkcolOk = await createDirectory(config);
             if (mkcolOk) return { ok: true, message: '连接成功（已自动创建备份目录）' };
-            return { ok: false, message: '备份目录不存在且无法创建' };
+            return { ok: false, message: '备份目录不存在且无法自动创建，请先在网盘内手动创建该文件夹' };
         }
-        return { ok: false, message: `服务器返回 ${res.status}` };
+        const rawErrText = (await res.text().catch(() => '')).trim();
+        const detail = /^(?:<!doctype\s+html|<html\b|<head\b|<body\b|<title\b|<!--)/i.test(rawErrText)
+            ? summarizeHtmlErrorBody(rawErrText).headline
+            : rawErrText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+        if (res.status >= 500) {
+            return { ok: false, message: `网盘或代理网关异常 (HTTP ${res.status})${detail ? `：${detail}` : ''}` };
+        }
+        return { ok: false, message: `服务器返回 HTTP ${res.status}${detail ? `：${detail}` : ''}` };
     } catch (e: any) {
-        return { ok: false, message: `连接失败: ${e.message}` };
+        return { ok: false, message: `连接失败: ${formatUnknownError(e, '网络异常')}` };
     }
 };
 
@@ -202,8 +213,29 @@ export const uploadBackup = async (
     onProgress?: (percent: number) => void,
 ): Promise<{ ok: boolean; message: string }> => {
     const remotePath = config.remotePath.replace(/\/+$/, '') + '/' + filename;
+    // 中断留痕（utils/taskTrace.ts）：只有上传途中页面没了才留下来，正常结束、报错结束都在 finally 删掉。
+    const trace = startStepTrace('cloudUpload', { 云端: 'WebDAV', 备份大小: formatTraceBytes(blob.size) });
+    try {
+        trace.step('上传', 0, blob.size, 'B');
+        return await uploadAndVerify(config, blob, remotePath, (percent) => {
+            onProgress?.(percent);
+            trace.step('上传', Math.floor(blob.size * percent / 100), blob.size, 'B');
+        }, trace);
+    } finally {
+        trace.clear();
+    }
+};
+
+const uploadAndVerify = async (
+    config: CloudBackupConfig,
+    blob: Blob,
+    remotePath: string,
+    onProgress: (percent: number) => void,
+    trace: StepTraceWriter,
+): Promise<{ ok: boolean; message: string }> => {
     const result = await putBackup(config, blob, remotePath, onProgress);
     if (!result.ok) return result;
+    trace.step('核对云端大小');
 
     // 服务端可能回 201 却存下 0 字节或垃圾内容，只有回读远端大小才能确认这份备份能用。
     let remoteSize = await probeRemoteSize(config, remotePath);
@@ -327,9 +359,25 @@ const putBackup = async (
         };
         xhr.onload = () => {
             onProgress?.(100);
-            resolve(mapStatus(xhr.status));
+            const mapped = mapStatus(xhr.status);
+            if (!mapped.ok) {
+                const rawHint = (xhr.responseText || '').trim();
+                const bodyHint = /^(?:<!doctype\s+html|<html\b|<head\b|<body\b|<title\b|<!--)/i.test(rawHint)
+                    ? summarizeHtmlErrorBody(rawHint).headline
+                    : rawHint.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+                const fullMsg = bodyHint && xhr.status >= 400 && xhr.status !== 401 && xhr.status !== 413 && xhr.status !== 507
+                    ? `${mapped.message}：${bodyHint}`
+                    : mapped.message;
+                console.warn(`[WebDAV] 上传备份失败 (HTTP ${xhr.status}):`, bodyHint || mapped.message);
+                resolve({ ok: false, message: fullMsg });
+                return;
+            }
+            resolve(mapped);
         };
-        xhr.onerror = () => resolve({ ok: false, message: '上传失败: 网络错误' });
+        xhr.onerror = () => {
+            console.warn('[WebDAV] 上传备份请求遇到网络或跨域错误');
+            resolve({ ok: false, message: '上传失败: 网络连接中断或跨域被拦截' });
+        };
         xhr.onabort = () => resolve({ ok: false, message: '上传已取消' });
         xhr.ontimeout = () => resolve({ ok: false, message: '上传超时' });
 
@@ -341,7 +389,7 @@ const putBackup = async (
  * List backup files on WebDAV
  */
 export const listBackups = async (config: CloudBackupConfig): Promise<CloudBackupFile[]> =>
-    (await listBackupEntries(config)).map(e => e.file);
+    (await listBackupEntries(config, { throwOnError: true })).map(e => e.file);
 
 type ListedBackup = {
     file: CloudBackupFile;
@@ -351,17 +399,30 @@ type ListedBackup = {
     timestamp: number | null;
 };
 
-const listBackupEntries = async (config: CloudBackupConfig): Promise<ListedBackup[]> => {
+const listBackupEntries = async (
+    config: CloudBackupConfig,
+    opts?: { throwOnError?: boolean },
+): Promise<ListedBackup[]> => {
     try {
         const res = await webdavRequest(config, config.remotePath, 'PROPFIND', {
             depth: '1',
             contentType: 'application/xml; charset=utf-8',
             body: '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getcontentlength/><d:getlastmodified/><d:displayname/><d:resourcetype/></d:prop></d:propfind>',
         });
-        if (res.status !== 207 && res.status !== 200) return [];
+        // 404 代表远端备份目录尚未创建，属于首次使用前的正常空列表
+        if (res.status === 404) return [];
+        if (res.status !== 207 && res.status !== 200) {
+            if (opts?.throwOnError) {
+                if (res.status === 401) throw new Error('WebDAV 认证失败（HTTP 401），请检查账号或应用专用密码');
+                if (res.status === 403) throw new Error('WebDAV 拒绝访问（HTTP 403），请检查目录权限或坚果云路径');
+                throw new Error(`拉取 WebDAV 备份列表失败（HTTP ${res.status}）`);
+            }
+            return [];
+        }
         const xml = await res.text();
         return parseWebDAVListing(xml, config);
-    } catch {
+    } catch (err) {
+        if (opts?.throwOnError) throw err instanceof Error ? err : new Error('连接 WebDAV 服务器失败，请检查地址与网络');
         return [];
     }
 };
@@ -419,15 +480,32 @@ export const downloadBackup = async (
     // 没报大小的服务器 size 记为 0，无从核对。
     const total = file.size > 0 ? file.size : undefined;
 
+    // 中断留痕（utils/taskTrace.ts）：只有下载途中页面没了才留下来。
+    const trace = startStepTrace('cloudDownload', { 云端: 'WebDAV', 备份大小: formatTraceBytes(file.size) });
+    try {
+        return await downloadWithTrace(config, file, total, trace, onProgress);
+    } finally {
+        trace.clear();
+    }
+};
+
+const downloadWithTrace = async (
+    config: CloudBackupConfig,
+    file: CloudBackupFile,
+    total: number | undefined,
+    trace: StepTraceWriter,
+    onProgress?: (percent: number) => void,
+): Promise<DownloadedBackup | null> => {
     if (file.size > CHUNK_SIZE) {
         try {
             const backup = await receiveBackupDownload(async sink => {
                 for (let start = 0; start < file.size; start += CHUNK_SIZE) {
                     const end = Math.min(start + CHUNK_SIZE - 1, file.size - 1);
+                    trace.step('分段下载', start, file.size, 'B');
                     await sink.write(await fetchChunk(config, file.href, start, end));
                     onProgress?.(Math.min(99, Math.floor(((end + 1) / file.size) * 100)));
                 }
-            }, total);
+            }, total, trace);
             onProgress?.(100);
             return backup;
         } catch (e) {
@@ -442,8 +520,13 @@ export const downloadBackup = async (
     }
 
     // Small / unknown size, or chunked fallback — single GET
+    trace.step('整包下载：等待服务器响应');
     const res = await webdavRequest(config, file.href, 'GET');
-    if (res.status !== 200 && res.status !== 206) return null;
+    if (res.status !== 200 && res.status !== 206) {
+        if (res.status === 401) throw new Error('WebDAV 下载认证失败（HTTP 401），请检查账号或密码');
+        if (res.status === 404) throw new Error('云端备份文件不存在或已被删除（HTTP 404）');
+        throw new Error(`WebDAV 下载失败（HTTP ${res.status}）`);
+    }
     const backup = await receiveBackupDownload(async sink => {
         // 原生壳拿到的是整包 base64，只能整块写入。
         if (!res.body) {
@@ -459,6 +542,7 @@ export const downloadBackup = async (
                 if (done) break;
                 await sink.write(value);
                 received += value.byteLength;
+                trace.step('整包下载', received, total, 'B');
                 if (total) onProgress?.(Math.min(99, Math.floor((received / total) * 100)));
             }
         } catch (error) {
@@ -466,7 +550,7 @@ export const downloadBackup = async (
             await reader.cancel().catch(() => undefined);
             throw error;
         }
-    }, total);
+    }, total, trace);
     onProgress?.(100);
     return backup;
 };

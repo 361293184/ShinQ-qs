@@ -943,6 +943,8 @@ const NETEASE_CACHE_TTL = {
   //   recommend/songs, personal_fm, daily_signin, check/music
 };
 
+const NETEASE_PER_ACCOUNT_CACHE = new Set(['song/url', 'playlist/detail', 'playlist/track/all']);
+
 // 已知 action → 真实上游路径的特例映射（大多数 api-enhanced 路径和 action 同名，
 // 下面只处理名字不同 / 有特殊参数的那几个）。
 const NETEASE_ACTION_REWRITE = {
@@ -1142,7 +1144,11 @@ async function fetchFromAnyUpstream(upstreamPath, timeoutMs = 8000) {
       }
 
       if (!res.ok) {
-        errors.push(`${host} HTTP ${res.status}`);
+        const upstreamMsg = parsed && typeof (parsed.message || parsed.msg) === 'string'
+          ? String(parsed.message || parsed.msg).trim().slice(0, 120)
+          : '';
+        const upstreamCode = parsed && parsed.code !== undefined ? ` code=${parsed.code}` : '';
+        errors.push(`${host} HTTP ${res.status}${upstreamCode}${upstreamMsg ? `: ${upstreamMsg}` : ''}`);
         continue;
       }
       return { text, status: res.status, upstream: host, error: null, riskControlled: false };
@@ -2791,7 +2797,7 @@ export function attachDoubaoAsrRelay(client, connect) {
   return close;
 }
 
-async function handleDoubaoAsr(request) {
+export async function handleDoubaoAsr(request) {
   if (new URL(request.url).search) return new Response('Query parameters not allowed', { status: 400 });
   if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
     return new Response('WebSocket required', { status: 426, headers: { 'Cache-Control': 'no-store' } });
@@ -2807,78 +2813,13 @@ async function handleDoubaoAsr(request) {
   return new Response(null, { status: 101, webSocket: client });
 }
 
-// Fixed Agent Plan video relay. Credentials/body stay in memory; no storage, logs or retries.
-export async function handleCompanionArkPlan(request, transport = fetch) {
-  const headers = {
-    ...corsHeaders(request.headers.get('Origin') || '*'),
-    'Vary': 'Origin', 'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8',
-  };
-  const fail = (status, message) => new Response(JSON.stringify({ error: { message } }), { status, headers });
-  if (new URL(request.url).search) return fail(400, '视频转发不接受查询参数');
-  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
-  if (request.method !== 'POST') return fail(405, '视频转发仅支持 POST');
-  const authorization = request.headers.get('Authorization') || '';
-  if (!/^Bearer\s+\S+$/i.test(authorization) || authorization.length > 4096) return fail(401, '请填写 Agent Plan 专属 API Key');
-  if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) return fail(415, '需要 JSON 请求');
-  const maxBytes = 12 * 1024 * 1024;
-  if (Number(request.headers.get('Content-Length')) > maxBytes) return fail(413, '视频请求超过 12 MiB 转发上限');
-  const abort = new AbortController();
-  const cancel = () => abort.abort();
-  request.signal.addEventListener('abort', cancel, { once: true });
-  if (request.signal.aborted) cancel();
-  const timeout = setTimeout(cancel, 60_000);
-  const readText = async (stream, limit) => {
-    if (!stream) return '';
-    const reader = stream.getReader(), decoder = new TextDecoder();
-    let size = 0, text = '';
-    const stopReading = () => { void reader.cancel().catch(() => {}); };
-    abort.signal.addEventListener('abort', stopReading, { once: true });
-    try {
-      while (true) {
-        abort.signal.throwIfAborted();
-        const { done, value } = await reader.read();
-        abort.signal.throwIfAborted();
-        if (done) return text + decoder.decode();
-        size += value.byteLength;
-        if (size > limit) { await reader.cancel(); throw Object.assign(new Error('body-limit'), { status: 413 }); }
-        text += decoder.decode(value, { stream: true });
-      }
-    } finally { abort.signal.removeEventListener('abort', stopReading); reader.releaseLock(); }
-  };
-  try {
-    const body = await readText(request.body, maxBytes);
-    let parsed;
-    try { parsed = JSON.parse(body); } catch { return fail(400, '无效 JSON'); }
-    if (!parsed || typeof parsed.model !== 'string' || !parsed.model.trim() || !Array.isArray(parsed.messages) || parsed.stream !== false) {
-      return fail(400, '需要非流式模型请求');
-    }
-    const response = await transport('https://ark.cn-beijing.volces.com/api/plan/v3/chat/completions', {
-      method: 'POST', redirect: 'manual', signal: abort.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: authorization }, body,
-    });
-    // Workers supports manual/follow, not redirect:error. Never forward credentials to a redirect.
-    if (response.status >= 300 && response.status < 400) {
-      await response.body?.cancel();
-      return fail(502, '火山套餐接口返回重定向，已停止转发');
-    }
-    // Bound the upstream response too, and never reflect a provider-echoed credential.
-    const result = (await readText(response.body, 2 * 1024 * 1024))
-      .split(authorization.replace(/^Bearer\s+/i, '')).join('[已隐藏凭据]');
-    return new Response([204, 205, 304].includes(response.status) ? null : result, { status: response.status, headers });
-  } catch (error) {
-    if (abort.signal.aborted) return fail(504, '套餐请求超时或已取消');
-    if (error?.status === 413) return fail(413, '视频请求或响应超过转发上限');
-    return fail(502, '主代理无法连接火山套餐接口，请稍后重试');
-  } finally { clearTimeout(timeout); request.signal.removeEventListener('abort', cancel); }
-}
-
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const origin = request.headers.get("Origin") || "*";
 
     if (url.pathname === '/doubao/asr') return handleDoubaoAsr(request);
-    if (url.pathname === '/api/companion/ark-plan/chat/completions') return handleCompanionArkPlan(request);
+    if (url.pathname === '/api/companion/ark-plan/chat/completions') return new Response('视频转发已停用，请更新同行并配置视频直连。', { status: 410, headers: { ...corsHeaders(origin), 'Cache-Control': 'no-store' } });
 
     // CORS preflight
     if (request.method === "OPTIONS") {
@@ -2974,7 +2915,8 @@ export default {
           headers: forwardHeaders,
           body,
         });
-        console.log('webdav', webdavMethod, targetUrl, '→', upstream.status);
+        // 日志不带目标地址：地址里有用户的服务器域名和路径，排查只需要方法和状态码
+        console.log('webdav', webdavMethod, '→', upstream.status);
         const respHeaders = new Headers(corsHeaders(origin));
         const rct = upstream.headers.get('Content-Type');
         if (rct) respHeaders.set('Content-Type', rct);
@@ -3091,7 +3033,7 @@ export default {
         });
         // 日志只留方法 / 路径 / 状态码，排障够用。token 在 header 里、不打；
         // query 也不打（pathname 已经把它切掉了）。路径里的账号 id 会留下。
-        console.log('cf-api', cfMethod, parsedCf.pathname, '→', upstream.status);
+        console.log('cf-api', cfMethod, '→', upstream.status);
         const respHeaders = new Headers(corsHeaders(origin));
         respHeaders.set('Content-Type', upstream.headers.get('Content-Type') || 'application/json; charset=utf-8');
         // 状态码原样透传，前端能直接分辨 401（token 不对）和 403（权限不够）。
@@ -3099,6 +3041,46 @@ export default {
       } catch (e) {
         return jsonResponse({
           error: `CF proxy error: ${String((e && e.message) || e)}`,
+        }, { status: 502, origin });
+      }
+    }
+
+    // ========== 主动消息 2.0 部署代码包代拉 (/amsg-bundle) ==========
+    // 大陆网络直连 raw.githubusercontent.com 常被 DNS 污染掐断；未领大陆中转令牌的新人一键部署时，
+    // 既然前几步已经连得上这里的 /cf-api，顺手用同一个代理拉官方部署包就能全程走完。
+    // 只读、写死仓库和两个文件名，不接受调用方传入任意 URL。
+    if (url.pathname === '/amsg-bundle') {
+      if (request.method !== 'GET') {
+        return jsonResponse({ error: 'Method not allowed' }, { status: 405, origin });
+      }
+      const AMSG_BUNDLE_FILES = {
+        'worker.bundle.js': 'application/javascript; charset=utf-8',
+        'wrangler.toml': 'text/plain; charset=utf-8',
+      };
+      const AMSG_BUNDLE_BRANCHES = {
+        stable: 'main',
+        canary: 'canary',
+      };
+      const file = url.searchParams.get('file') || 'worker.bundle.js';
+      if (!Object.prototype.hasOwnProperty.call(AMSG_BUNDLE_FILES, file)) {
+        return jsonResponse({ error: 'Invalid file parameter' }, { status: 400, origin });
+      }
+      const channel = url.searchParams.get('channel') || 'stable';
+      if (!Object.prototype.hasOwnProperty.call(AMSG_BUNDLE_BRANCHES, channel)) {
+        return jsonResponse({ error: 'Invalid channel parameter' }, { status: 400, origin });
+      }
+      const bundleTargetUrl = `https://raw.githubusercontent.com/Tosd0/sullyos-workers/${AMSG_BUNDLE_BRANCHES[channel]}/amsg/${file}`;
+      try {
+        const upstream = await fetch(bundleTargetUrl, {
+          method: 'GET',
+          cf: { cacheTtl: 120, cacheEverything: true },
+        });
+        const respHeaders = new Headers(corsHeaders(origin));
+        respHeaders.set('Content-Type', AMSG_BUNDLE_FILES[file]);
+        return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
+      } catch (e) {
+        return jsonResponse({
+          error: `Bundle proxy error: ${String((e && e.message) || e)}`,
         }, { status: 502, origin });
       }
     }
@@ -3194,7 +3176,7 @@ export default {
             const d = jj && jj.data;
             const content = (d && typeof d.content === 'string') ? d.content.trim() : '';
             if (content) {
-              console.log('fetch-webpage[jina]', target.toString(), '→', content.length, 'chars');
+              console.log('fetch-webpage[jina] →', content.length, 'chars');
               return jsonResponse({ success: true, data: { mode: 'reader', title: (d.title || '').trim(), content, finalUrl: d.url || target.toString() } }, { origin });
             }
           }
@@ -3225,7 +3207,7 @@ export default {
           return jsonResponse({ error: `不支持的内容类型: ${ct}` }, { status: 415, origin });
         }
         const html = await readBodyCapped(upstream, 2 * 1024 * 1024);
-        console.log('fetch-webpage[raw]', target.toString(), '→', upstream.status, html.length, 'chars');
+        console.log('fetch-webpage[raw] →', upstream.status, html.length, 'chars');
         return jsonResponse({ success: true, data: { mode: 'raw', html, finalUrl: upstream.url || target.toString(), contentType: ct } }, { origin });
       } catch (e) {
         const aborted = e && e.name === 'AbortError';
@@ -3287,7 +3269,7 @@ export default {
           body: ghBody,
           redirect: 'follow',
         });
-        console.log('github', ghMethod, targetUrl, '→', ghUpstream.status);
+        console.log('github', ghMethod, '→', ghUpstream.status);
         const ghRespHeaders = new Headers(corsHeaders(origin));
         const ghForwardedResponseHeaders = [
           'Content-Type', 'Content-Length', 'Content-Range', 'Retry-After',
@@ -4732,8 +4714,9 @@ export default {
       // ── 边缘缓存: 对公共数据(歌词/搜索/song/url 等) 命中直接返回 ──
       const edgeCache = (typeof caches !== 'undefined' && caches && caches.default) ? caches.default : null;
       const ttl = NETEASE_CACHE_TTL[action] || 0;
-      // song/url 受具体账号会员等级影响 → 按凭据单向摘要隔离分桶；其余公共接口用 anon 共享缓存
-      const cookieBucket = action === 'song/url'
+      // song/url 受具体账号会员等级影响；歌单详情带登录凭据时能读到账号自己的私密歌单，
+      // 共用缓存会让知道歌单 id 的其他人命中。这三个按凭据单向摘要隔离分桶，其余公共接口用 anon 共享缓存
+      const cookieBucket = NETEASE_PER_ACCOUNT_CACHE.has(action)
         ? await hashNeteaseCookieBucket(cookie)
         : 'anon';
       const cacheKey = (edgeCache && ttl > 0) ? buildCacheKey(action, body, cookieBucket) : null;

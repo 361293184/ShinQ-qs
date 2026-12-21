@@ -1,15 +1,14 @@
 {
   "schemaVersion": 1,
-  "versionCode": 30522,
-  "versionName": "3.5.22",
-  "apkUrl": "https://github.com/qegj567-cloud/SullyOS/releases/download/android-v3.5.22/SullyOS-Android-v3.5.22.apk",
-  "sha256": "e4b940d900b2b945c1a5c81376411be24bcecb598d0ee3997df76e925f672cf6",
-  "sizeBytes": 103758457,
-  "publishedAt": "2026-11-19T12:45:57Z",
+  "versionCode": 30530,
+  "versionName": "3.5.30",
+  "apkUrl": "https://github.com/qegj567-cloud/SullyOS/releases/download/android-v3.5.30/SullyOS-Android-v3.5.30.apk",
+  "sha256": "6c16a16d0faf8ce5f36ea226ca8851d6046d7d9a77c76c3aa6d93e2b2440b163",
+  "sizeBytes": 204836480,
+  "publishedAt": "2026-11-29T18:35:39Z",
   "releaseNotes": [
-    "同步 master 8d8af4b2，包含主动消息记忆召回、工具续写去重、压缩修复和云端数据救援",
-    "同步 Sully-11 帮助、聊天资料与装扮试用、银晕白框、时间位置、导出和报错脱敏改进",
-    "保留既有通知渠道、图标切换、PDF、相机、前台定位、Umami 和应用内更新；固定签名可覆盖升级保留数据",
-    "主动消息 2.0 用户请在应用设置单独更新后台；APK 不会自动部署 Worker 或开启救援模式"
+    "正式版和金丝雀同步更新：改进 API 配置输入，防止浏览器自动填入 API 凭据。",
+    "使用悬浮球快捷入口时，可以在当前页面上方打开相应设置面板。",
+    "沿用原签名，可在 App 内覆盖升级，无需卸载。"
   ]
 }

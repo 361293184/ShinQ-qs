@@ -323,9 +323,11 @@ describe('连接失败的归类（AmsgFailKind）', () => {
     expect(readAmsgFailKind(await connectAndCatch())).toBe(kind);
   });
 
-  it('fetch 自己炸了（断网 / DNS / CORS）→ 网络失败', async () => {
+  it('fetch 自己炸了（断网 / DNS / CORS）→ 网络失败，且内外层捕获不重复套娃提示语', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
-    expect(readAmsgFailKind(await connectAndCatch())).toBe('网络失败');
+    const err = await connectAndCatch() as Error;
+    expect(readAmsgFailKind(err)).toBe('网络失败');
+    expect(err.message).not.toContain('请求失败：');
   });
 
   it('地址指到网页而不是 Worker（拿到 HTML）→ 打到网页了', async () => {
@@ -377,8 +379,14 @@ describe('即时对话能力探测（instantTick）', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
   it('起跳器接上了 → 支持', async () => {
-    configCheck({ instantChat: true, instantTick: true, workerVersion: '2026-08-09' });
+    configCheck({ instantChat: true, instantTick: true, instantBackground: true, workerVersion: '2026-08-09' });
     expect(await ActiveMsgClient.probeInstantChatSupport()).toBe(true);
+  });
+
+  // 回归守卫：老 bundle 的上游会在请求里当场跑完 instant 任务，起跳器接着也不能往那里发。
+  it('起跳器在、但这份代码还不在后台投递 instant 任务 → 不支持', async () => {
+    configCheck({ instantChat: true, instantTick: true, workerVersion: '2026-11-24' });
+    expect(await ActiveMsgClient.probeInstantChatSupport()).toBe(false);
   });
 
   it('代码新了但起跳器没接上（更新过一次的中间态）→ 不支持', async () => {
@@ -401,7 +409,7 @@ describe('即时对话能力探测（instantTick）', () => {
     expect(ActiveMsgStore.saveGlobalConfig).toHaveBeenCalledWith({ instantChatSupported: false });
 
     (ActiveMsgStore.saveGlobalConfig as any).mockClear();
-    configCheck({ instantChat: true, instantTick: true });
+    configCheck({ instantChat: true, instantTick: true, instantBackground: true });
     await ActiveMsgClient.probeInstantChatSupport();
     expect(ActiveMsgStore.saveGlobalConfig).toHaveBeenCalledWith({ instantChatSupported: true });
   });
@@ -999,7 +1007,8 @@ describe('buildFirePack 的时区参照系与模板（①）', () => {
 
   it('关闭自主月度查阅时，主动消息模板不再提示查月份，记忆仍保留', async () => {
     const memories = [{ id: 'recall-toggle', date: '2026-06-12', mood: 'happy', summary: '六月一起看过日落' }];
-    const enabled = await pack(baseChar({ memories }));
+    // 月份清单跟随「隐藏调取记忆提示」开关，显式关掉隐藏才出现。
+    const enabled = await pack(baseChar({ memories, hideMonthlyRecallPrompt: false }));
     expect(enabled.template).toContain('[[RECALL: 年-月]]');
     const char = baseChar({ memories, monthlyRecallEnabled: false, activeMemoryMonths: ['2026-06'] });
     const before = JSON.stringify(char);
@@ -1500,6 +1509,9 @@ describe('ActiveMsgClient.connect（连接后补登记推送订阅）', () => {
   });
 });
 
+// 凭据刷新时模型参数跟着刷（温度 / 输出上限 / 思考参数，见 dialogueLlmParams）；这些角色都没开思考。
+const LLM_UPDATES = { temperature: 0.85, maxTokens: 8000, llmExtraBody: null };
+
 describe('ActiveMsgClient.refreshApiCredentialsForPendingTasks（③ 凭据变更重传）', () => {
   const API = { baseUrl: 'https://api.example.com/v1', apiKey: 'new-key', model: 'gpt-x' } as any;
 
@@ -1535,11 +1547,13 @@ describe('ActiveMsgClient.refreshApiCredentialsForPendingTasks（③ 凭据变�
       apiUrl: 'https://api.example.com/v1/chat/completions',
       apiKey: 'new-key',
       primaryModel: 'gpt-x',
+      ...LLM_UPDATES,
     });
     expect(byUuid.get('c1')).toEqual({
       apiUrl: 'https://api.example.com/v1/chat/completions',
       apiKey: 'new-key',
       primaryModel: 'gpt-x',
+      ...LLM_UPDATES,
     });
   });
 
@@ -1573,9 +1587,9 @@ describe('ActiveMsgClient.refreshApiCredentialsForPendingTasks（③ 凭据变�
       const result = await ActiveMsgClient.refreshApiCredentialsForPendingTasks(API);
       expect(result).toEqual({ status: 'ok', updated: 3, failed: 0 });
       expect(reiClient.updateMessage.mock.calls).toEqual([
-        ['ref', { credRefs: { chat: 'char:char-a/chat', emotion: 'char:char-a/emotion' } }],
-        ['inline', { apiUrl: 'https://api.example.com/v1/chat/completions', apiKey: 'new-key', primaryModel: 'gpt-x' }],
-        ['instant-child', { credRefs: { chat: 'char:char-a/chat' } }],
+        ['ref', { credRefs: { chat: 'char:char-a/chat', emotion: 'char:char-a/emotion' }, ...LLM_UPDATES }],
+        ['inline', { apiUrl: 'https://api.example.com/v1/chat/completions', apiKey: 'new-key', primaryModel: 'gpt-x', ...LLM_UPDATES }],
+        ['instant-child', { credRefs: { chat: 'char:char-a/chat' }, ...LLM_UPDATES }],
       ]);
       expect(ActiveMsgClient.putLlmCredentials).toHaveBeenCalledWith([{
         credId: 'char:char-a/chat',
@@ -1638,6 +1652,7 @@ describe('ActiveMsgClient.refreshCharPendingAiTaskCredentials（③ 面板保存
       apiUrl: 'https://api.example.com/chat/completions',
       apiKey: 'k',
       primaryModel: 'm',
+      ...LLM_UPDATES,
     });
   });
 
