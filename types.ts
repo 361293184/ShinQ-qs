@@ -595,6 +595,16 @@ export interface ActiveMsg2GlobalConfig {
   useRelay?: boolean;
   /** 中转令牌，在 SullyOS 的 Discord 群里用 /中转令牌 领取。绑着 Discord 账号，只存在本机，不随默认备份导出 */
   relayToken?: string;
+  /** 哪些经官方主代理的功能也走中转，缺省都不走。路由表见 utils/proxyRelay.ts */
+  relayFeatures?: Partial<Record<import('./utils/amsgRelay').RelayProxyFeature, boolean>>;
+  /** 读过哪一版中转数据提醒。没有这一项的人（包括以前只为 2.0 开过中转的）再打开任何一项前要先确认一次 */
+  relayConsentVersion?: number;
+  /**
+   * 上一次问到的 GET /capabilities 特性位，连同问的是哪台 Worker（换了地址就不算数）。
+   * 建连接时交给 amsg-client，冷启动第一个请求就知道能不能压缩、能不能只传内容哈希；
+   * 每次握手都会重新问一遍。只记问到的答案，没问到不动它。备份还原时不抄回来。
+   */
+  workerFeatures?: { url: string; features: string[] };
   /**
    * Worker 上 AMSG_MASTER_KEY 的本机副本（worker 侧用它加密任务内容）。
    * 一键部署自动存；手动部署的用户在「后台连接」的「主密钥」一栏自己填，不填也能连接。

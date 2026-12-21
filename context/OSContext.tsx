@@ -46,7 +46,7 @@ import { customAppWidgetKeeper } from '../utils/customApps/widgets';
 import { needsSquareImageMigration, squareImageMigrationPatch } from '../utils/launcherSquareImageMigration';
 import { isDevDebugAvailable } from '../utils/devDebug';
 import { saveCompanionCustomAction, type CompanionCustomAction } from '../utils/companionWardrobe';
-import React, { createContext, useContext, useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useState, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { generateAvatar } from '../utils/defaultAvatar';
 import { DEFAULT_CHARACTER_NAME, defaultUserProfile, avatarAfterRename, upgradeLegacyDefaultUser } from '../utils/defaultProfiles';
 import { userProfileMedia } from '../utils/userProfileMedia';
@@ -211,6 +211,8 @@ import { createBuiltinSullyLive2DConfig, isBuiltinSullyLive2D, upgradeBuiltinSul
 import { normalizeCharacterRoomAssetsInPlace } from '../utils/roomTemplateAssets';
 import { consumeCanaryFallbackNotice } from '../utils/releaseChannel';
 import { resolveDisplayAccent } from '../utils/canaryTheme';
+import { deriveAccentTokens } from '../utils/accentTokens';
+import { createOSStatusStore, OSStatusContext } from './osStatus';
 
 
 type JSZipFileLike = {
@@ -1132,8 +1134,15 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
   const [customThemes, setCustomThemes] = useState<ChatTheme[]>([]);
   const [customIcons, setCustomIcons] = useState<Record<string, string>>({});
   const [appearancePresets, setAppearancePresets] = useState<AppearancePreset[]>([]);
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const [errorDialog, setErrorDialog] = useState<{ title: string; details: string; advice?: ErrorAdvice } | null>(null);
+  // 高频变化的状态放在单独的 store 里（context/osStatus.ts）：设置里的进度/忙碌态用 useOSStatus 读，
+  // 外壳仍从 OSContext 的 value 读同一份，避免两边各存一份不同步。
+  const [statusStore] = useState(createOSStatusStore);
+  const { setToasts, setErrorDialog, setSystemLogs, setSysOperation } = statusStore;
+  const statusSnapshot = () => statusStore.get();
+  const toasts = useSyncExternalStore(statusStore.subscribe, () => statusSnapshot().toasts, () => statusSnapshot().toasts);
+  const errorDialog = useSyncExternalStore(statusStore.subscribe, () => statusSnapshot().errorDialog, () => statusSnapshot().errorDialog);
+  const systemLogs = useSyncExternalStore(statusStore.subscribe, () => statusSnapshot().systemLogs, () => statusSnapshot().systemLogs);
+  const sysOperation = useSyncExternalStore(statusStore.subscribe, () => statusSnapshot().sysOperation, () => statusSnapshot().sysOperation);
   
   const [lastMsgTimestamp, setLastMsgTimestamp] = useState<number>(0);
   const [unreadMessages, setUnreadMessages] = useState<Record<string, number>>({});
@@ -1141,11 +1150,8 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
   // LOGS
   const errorRoutes = useRef({ apiConfig, apiPresets, memoryPalaceConfig, characters });
   errorRoutes.current = { apiConfig, apiPresets, memoryPalaceConfig, characters };
-  const [systemLogs, setSystemLogs] = useState<SystemLog[]>([]);
 
-  
-  // Sys Operation Status
-  const [sysOperation, setSysOperation] = useState<OSContextType['sysOperation']>({ status: 'idle', message: '', progress: 0 });
+  // Sys Operation Status（状态本体在 statusStore，见上面的 useSyncExternalStore）
 
   // Cloud Backup Config
   const defaultCloudBackupConfig: CloudBackupConfig = {
@@ -2465,6 +2471,12 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       root.style.setProperty('--primary-hue', String(h));
       root.style.setProperty('--primary-sat', `${s}%`);
       root.style.setProperty('--primary-lightness', `${l}%`);
+      // 按钮底色、按钮字色、强调文字色由强调色推导，保证浅色强调色上的字也看得清（utils/accentTokens.ts）。
+      const accent = deriveAccentTokens(h, s, l);
+      root.style.setProperty('--primary-fill', accent.primaryFill);
+      root.style.setProperty('--primary-fill-focus', accent.primaryFillFocus);
+      root.style.setProperty('--on-primary', accent.onPrimary);
+      root.style.setProperty('--primary-text', accent.primaryText);
 
       // 聊天表情包尺寸（外观 → 表情包大小，三挡）：小 96 / 中 128 / 大 160（旧版尺寸）。
       // 私聊 MessageItem 与群聊的表情 img 都用 var(--sully-emoji-size, 96px) 消费。
@@ -6623,9 +6635,11 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
   };
 
   return (
-    <OSContext.Provider value={value}>
-      {children}
-    </OSContext.Provider>
+    <OSStatusContext.Provider value={statusStore}>
+      <OSContext.Provider value={value}>
+        {children}
+      </OSContext.Provider>
+    </OSStatusContext.Provider>
   );
 };
 

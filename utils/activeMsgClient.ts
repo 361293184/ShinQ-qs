@@ -605,7 +605,10 @@ const BACKGROUND_JOB_UNSUPPORTED_RECHECK_MS = 5 * 60_000;
  *
  * 从零部署那条路不用调：它换的是 workerUrl 本身，键一变旧缓存自然作废。
  */
-export const forgetBackgroundJobProbe = (): void => { backgroundJobProbe = null; };
+export const forgetBackgroundJobProbe = (): void => {
+  backgroundJobProbe = null;
+  sharedWorkerReads.clear();
+};
 
 /**
  * 后台任务能力探测的三种结论。
@@ -671,7 +674,7 @@ const initializeClient = (config: ActiveMsg2GlobalConfig) => {
   // 才会重来。设置页那一处探测只覆盖打开过设置页的人——而最需要被纠正的恰恰是那批
   // 「装好之后再没进过设置页、Worker 还停在旧版」的人。
   // 不 await：它只影响**之后**几轮的路由判断，拿它挡住握手等于给每条消息加一次 RTT。
-  void ActiveMsgClient.probeInstantChatSupport().catch(() => {});
+  void ActiveMsgClient.probeInstantChatSupport({ share: true }).catch(() => {});
   // 同理顺手探一次按特性位存的几个结论（凭据存表 credRefs、云端状态删行，见
   // probeWorkerFeatures）。探不到就按老路走，不影响任何一条消息发出去。
   void ActiveMsgClient.probeWorkerFeatures().catch(() => {});
@@ -2599,6 +2602,45 @@ const rememberWorkerBundleVersion = async (body: any, checkedWorkerUrl?: string)
 const fetchWithAuth = async (path: string, config: ActiveMsg2GlobalConfig, init: RequestInit, phase = '接口') =>
   (await fetchWithAuthRaw(path, config, init, phase)).body;
 
+/**
+ * 冷启动、打开设置页时，好几处会在同一小会儿里各问一遍同一个只读端点。这段时间内发出的
+ * 请求合用一份，不管它已经回来还是还在路上。
+ */
+const SHARED_READ_WINDOW_MS = 5_000;
+type WorkerReadResult = { status: number; body: any };
+const sharedWorkerReads = new Map<string, { key: string; startedAt: number; result: Promise<WorkerReadResult> }>();
+/** 同一台 Worker、同一份凭据。实际请求地址进键：中转开关或令牌一变就不算同一条连接。 */
+const workerConnectionKey = (config: ActiveMsg2GlobalConfig): string =>
+  `${config.workerUrl}|${config.userId}|${config.serverToken ?? ''}|${resolveWorkerFetchBase(config.workerUrl, config.useRelay, config.relayToken)}`;
+/**
+ * 发一次只读 GET。share 由调用方逐处打开；不传就照常单独发，并作废合用的那一份，免得之后
+ * 有人拿到比这次更旧的答案。连接流程、更新后核对版本、用户点刷新、发消息路上的重探都不传。
+ *
+ * 合用的请求不带任何一方的 signal：谁等不及了只是自己先走，不会掐断别人在等的那一份。
+ * 没问到答案的（抛错、不是 200、自称没成功）不留着。
+ */
+const readWorkerEndpoint = (
+  path: string,
+  config: ActiveMsg2GlobalConfig,
+  phase: string,
+  { share, signal }: { share?: boolean; signal?: AbortSignal } = {},
+): Promise<WorkerReadResult> => {
+  if (!share) {
+    sharedWorkerReads.delete(path);
+    return fetchWithAuthRaw(path, config, { method: 'GET', signal }, phase);
+  }
+  const key = workerConnectionKey(config);
+  let entry = sharedWorkerReads.get(path);
+  if (entry?.key !== key || Date.now() - entry.startedAt >= SHARED_READ_WINDOW_MS) {
+    const fresh = { key, startedAt: Date.now(), result: fetchWithAuthRaw(path, config, { method: 'GET' }, phase) };
+    const drop = () => { if (sharedWorkerReads.get(path) === fresh) sharedWorkerReads.delete(path); };
+    fresh.result.then(({ status, body }) => { if (status !== 200 || body?.success !== true) drop(); }, drop);
+    sharedWorkerReads.set(path, fresh);
+    entry = fresh;
+  }
+  return signal ? untilAborted(entry.result, signal) : entry.result;
+};
+
 const encryptPayload = async (client: ReiClient, payload: unknown) => {
   return (client as unknown as ReiCryptoBridge)._encrypt(JSON.stringify(payload && typeof payload === 'object' && !Array.isArray(payload) ? stampCloudWrite(client, payload as Record<string, unknown>) : payload));
 };
@@ -4404,7 +4446,7 @@ export const ActiveMsgClient = {
    * 结论顺手存进全局配置（`instantChatSupported`）：真正拦下这一轮的是发消息那条路上的
    * resolveInstantChatReadiness，而它只认这份存量（外加存量为 false 时的一次现探）。
    */
-  async probeInstantChatSupport(options?: { timeoutMs?: number }): Promise<boolean> {
+  async probeInstantChatSupport(options?: { timeoutMs?: number; share?: boolean }): Promise<boolean> {
     return (await this.probeInstantChatSupportDetailed(options)).supported === true;
   },
 
@@ -4415,7 +4457,7 @@ export const ActiveMsgClient = {
    * timeoutMs：给现探用的护栏。握手时那次不传（不阻塞任何人），发消息路上那次必须传，
    * 否则一条连不上的线路会把用户按在发送键上干等。
    */
-  async probeInstantChatSupportDetailed(options?: { timeoutMs?: number }): Promise<InstantChatProbeResult> {
+  async probeInstantChatSupportDetailed(options?: { timeoutMs?: number; share?: boolean }): Promise<InstantChatProbeResult> {
     let previous: boolean | undefined;
     try {
       previous = (await ActiveMsgStore.getGlobalConfig()).instantChatSupported;
@@ -4434,7 +4476,7 @@ export const ActiveMsgClient = {
         timer = setTimeout(() => controller.abort(), timeoutMs);
       }
       try {
-        const { status, body } = await fetchWithAuthRaw('config-check', config, init, '即时对话能力探测');
+        const { status, body } = await readWorkerEndpoint('config-check', config, '即时对话能力探测', { share: options?.share, signal: init.signal as AbortSignal | undefined });
         // 只有「200 + 这份 JSON 自称成功」才算问到了答案。401（密钥没填对）、5xx、
         // 中间设备塞回来的网关页……说明的都是「这条线路/这份配置有问题」，而不是
         // 「那台 Worker 跑不动即时对话」，一律留在 unknown。
@@ -4601,7 +4643,7 @@ export const ActiveMsgClient = {
    *   - 老 bundle 根本不报这个字段 → outdated（它确实旧，只是旧到还不会自报家门）；
    *   - 网络不通 / 还没连上 → unknown（别在用户断网时催他更新）。
    */
-  async probeWorkerVersion(options?: { timeoutMs?: number }): Promise<AmsgWorkerVersionProbe> {
+  async probeWorkerVersion(options?: { timeoutMs?: number; share?: boolean }): Promise<AmsgWorkerVersionProbe> {
     const expected = AMSG_BUNDLE_VERSION;
     // timeoutMs：发消息路上现探时用的护栏（见 resolveInstantChatReadiness 的 ensureBundleVersion），
     // 超时按 unknown 处理。设置页那次不传。
@@ -4615,7 +4657,7 @@ export const ActiveMsgClient = {
         init.signal = controller.signal;
         timer = setTimeout(() => controller.abort(), timeoutMs);
       }
-      const { status, body } = await fetchWithAuthRaw('config-check', config, init, '后端版本探测');
+      const { status, body } = await readWorkerEndpoint('config-check', config, '后端版本探测', { share: options?.share, signal: init.signal as AbortSignal | undefined });
       if (status !== 200 || body?.success !== true) return { state: 'unknown', deployed: null, expected, autoUpdate: null, channel: null };
       await rememberWorkerBundleVersion(body, config.workerUrl);
       const deployed = typeof body?.data?.workerVersion === 'string' ? body.data.workerVersion : null;
@@ -4718,19 +4760,17 @@ export const ActiveMsgClient = {
    * 三种都按「不支持」处理——设置页不显示那个按钮，也不报错。
    */
   async getCronTriggerState(
-    options?: { allowWhenDisabled?: boolean; timeoutMs?: number; throwOnNetworkError?: boolean },
+    options?: { allowWhenDisabled?: boolean; timeoutMs?: number; throwOnNetworkError?: boolean; share?: boolean },
   ): Promise<AmsgCronTriggerState | null> {
     try {
       const config = await ensureWorkerReady({ allowWhenDisabled: options?.allowWhenDisabled });
       const signal = typeof options?.timeoutMs === 'number' && options.timeoutMs > 0 && typeof AbortSignal?.timeout === 'function'
         ? AbortSignal.timeout(options.timeoutMs)
         : undefined;
-      const { status, body } = await fetchWithAuthRaw(
-        'cron-trigger',
-        config,
-        { method: 'GET', ...(signal ? { signal } : {}) },
-        '后台任务状态',
-      );
+      const { status, body } = await readWorkerEndpoint('cron-trigger', config, '后台任务状态', {
+        share: options?.share,
+        signal,
+      });
       // 旧 worker 没有这个端点：可能回 404，也可能被上游当成未知路由回一段自己的 JSON。
       if (status === 404 || body?.error?.code === 'NOT_FOUND') return null;
       if (options?.throwOnNetworkError && status >= 500) {
