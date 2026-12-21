@@ -9,6 +9,7 @@ import { avatarDecorationImageStyle, isAnniversaryFrame } from '../../utils/anni
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ChatSendProgress from './ChatSendProgress';
 import ChatAvatarTimestamp, { AVATAR_TIMESTAMP_HEIGHT, ChatDayDivider } from './ChatAvatarTimestamp';
+import GroupTopicDate from './GroupTopicDate';
 import type { ChatSendPhase } from '../../utils/chatSendProgress';
 import { createPortal } from 'react-dom';
 import { Message, ChatTheme, OfflineConfig, LetterRecord, LetterPaperThemeId, type OSTheme } from '../../types';
@@ -1270,6 +1271,8 @@ interface MessageItemProps {
     timestampNow?: Date;
     /** Only the user turn being handed to the Worker receives this prop. */
     sendPhase?: ChatSendPhase;
+    /** 云端即时对话这一轮跑过的工具（已译成人话），只挂在该轮最后一条气泡上；空则不画。 */
+    toolTrace?: string;
     /** HTML / 心象 / 音乐卡片的出现位置（聊天细节微调 chatModuleAlign 合并后的生效值）。缺省 = 居中 */
     moduleAlign?: 'anchor' | 'center';
     /** 流式预览无缝接棒时，正式消息首帧已经可见，不应再次从透明态淡入。 */
@@ -1343,6 +1346,7 @@ const MessageItem = React.memo(({
     startsTimeSegment = false,
     timestampNow,
     sendPhase,
+    toolTrace,
     moduleAlign = 'center',
     suppressEntranceAnimation = false,
     onMcdSendCart,
@@ -1967,6 +1971,15 @@ const MessageItem = React.memo(({
                     <div className={selectionMode ? 'pointer-events-none' : ''}>
                         {<ChatCardSurface message={m}>{content}</ChatCardSurface>}
                     </div>
+                    {/* 工具胶囊放在气泡列的正常文档流里，气泡下方的时间（absolute top-full）会自动排到它下面，两者不会叠在一起。 */}
+                    {toolTrace && (
+                        <div className="sully-chat-tool-trace mt-1 inline-flex max-w-full items-start gap-1 rounded-xl border border-slate-200/70 bg-white/80 px-2 py-0.5 text-[10.5px] font-medium leading-snug text-slate-500 shadow-sm select-none">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mt-px h-3 w-3 shrink-0" aria-hidden="true">
+                                <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                            </svg>
+                            <span className="min-w-0 break-words">调用了工具：{toolTrace}</span>
+                        </div>
+                    )}
                     {(showSendProgress || showBelowTimestamp) && (
                         <div className={`sully-chat-timestamp-slot absolute top-full ${isUser ? 'right-0' : 'left-0'} mt-0.5 px-1 flex items-center gap-1 text-[9px] text-slate-400/80 font-medium whitespace-nowrap pointer-events-none`}>
                             {showSendProgress && <ChatSendProgress phase={sendPhase!} />}
@@ -2777,6 +2790,7 @@ const MessageItem = React.memo(({
                     </div>
                 </div>
                 <div className="px-4 py-3">
+                    <GroupTopicDate box={box} />
                     <p className="text-[12px] leading-6 text-slate-600 whitespace-pre-wrap max-h-48 overflow-y-auto no-scrollbar">{box.summary || m.content}</p>
                 </div>
                 <div className="px-4 py-2 border-t border-violet-100 text-[9px] text-violet-400 flex justify-between">
@@ -4495,6 +4509,7 @@ const MessageItem = React.memo(({
            prev.startsTimeSegment === next.startsTimeSegment &&
            prev.timestampNow?.getTime() === next.timestampNow?.getTime() &&
            prev.sendPhase === next.sendPhase &&
+           prev.toolTrace === next.toolTrace &&
            prev.moduleAlign === next.moduleAlign &&
            prev.previewExpanded === next.previewExpanded &&
            prev.previewTransferOpen === next.previewTransferOpen &&

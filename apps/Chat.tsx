@@ -6,6 +6,7 @@ import {avatarFrameLayer} from '../utils/avatarFrameTarget';
 import ChatRuntimeStyle from '../components/chat/ChatRuntimeStyle';
 import { ChatSubtitleLayer } from '../components/chat/ChatSubtitleLayer';
 import { readChatTranslationStyle, readSubtitleSettings, saveSubtitleSettings, type ChatTranslationStyle } from '../utils/chatTranslationStyle';
+import { isSavedFontId } from '../utils/fontLibrary';
 import { subscribePageForeground } from '../utils/pageForeground';
 import {homePhoneAppearance,HOME_PHONE_BUBBLES} from './room3d/homePhoneAppearance';
 
@@ -116,6 +117,7 @@ import SelfHarmNoticeCard from '../components/chat/SelfHarmNoticeCard';
 import { dismissSelfHarmNotice, isSelfHarmNoticeDismissed, matchesSelfHarmIntent } from '../utils/selfHarmNotice';
 import { IS_IOS_PACKAGE } from '../utils/iosPackage';
 import { useConfirmDialog } from '../hooks/useConfirmDialog';
+import { claimLargeImageRoundNotice, LARGE_IMAGE_ROUND_NOTICE } from '../utils/chatImageBudget';
 import { loadChatInputPreferences, saveChatInputPreferences } from '../utils/chatInputPreferences';
 import InstantChatRouteNotice from '../components/chat/InstantChatRouteNotice';
 import { loadMusicPlaybackSnapshot } from '../context/MusicContext';
@@ -210,6 +212,7 @@ import type { CollaborationInstallableArtifact } from '../features/collaboration
 import {
     installableToCharacterPatch,
     installableToChatTheme,
+    installableToLauncherWidget,
     installableToThemePatch,
     installableToWorldbooks,
     validateInstallableArtifact,
@@ -2193,6 +2196,8 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
             const { token } = await putImageBlobDeduped(blob);
             if (!inputPreferences.autoReply) setShowPanel('none');
             await handleSendText(token, 'image');
+            // 不 await 弹窗：等用户点掉期间不该一直挂着发送暂停。
+            if (await claimLargeImageRoundNotice([...messages, { role: 'user', type: 'image', content: token }])) void requestConfirm(LARGE_IMAGE_ROUND_NOTICE);
         } catch (err: any) {
             addToast(err.message || '图片处理失败', 'error');
         } finally {
@@ -4526,6 +4531,22 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
             return '日程卡美化已保存并启用';
         }
 
+        // 这两种会覆盖已有内容的作品，替换前的确认做在协同窗口的作品预览里（协同窗口盖在聊天页的确认框上面）
+        if (artifact.kind === 'launcher-widget') {
+            const widget = installableToLauncherWidget(artifact);
+            const list = Array.isArray(osTheme.launcherCustomWidgets) ? osTheme.launcherCustomWidgets : [];
+            const exists = list.some(item => item?.id === widget.id);
+            await updateTheme({
+                launcherCustomWidgets: exists ? list.map(item => (item?.id === widget.id ? widget : item)) : [...list, widget],
+            });
+            return `「${widget.name}」已${exists ? '替换组件库里的同名模板' : '加入组件库'}，整理桌面时点「组件」添加`;
+        }
+
+        if (artifact.kind === 'launcher-widget-css') {
+            await updateTheme({ launcherWidgetCss: String(artifact.payload.css || '') });
+            return '桌面组件样式已保存并启用';
+        }
+
         if (artifact.kind === 'psyche-css') {
             if (!targetCharacterId) throw new Error('请选择使用心象卡美化的角色');
             await updateCharacter(targetCharacterId, { thinkingChainCustomCss: String(artifact.payload.css || '') });
@@ -4699,13 +4720,6 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
         onOpenSettings: () => setShowThinkingChainModal(true),
         onTranslate: handleTranslateThinking,
     }), [char?.thinkingChainStyle, char?.thinkingChainCustomColors, osTheme.chatPsyche, handleTranslateThinking]);
-
-    // 工具痕迹那行灰字要贴着气泡走，所以把气泡自带的组间距（MessageItem 里那组
-    // mb-3 / mb-6 / mb-8）抵掉大半。组内的气泡本来就挨着，不用抵。
-    const topCenterTimestamp = osTheme.chatTimestampPosition === 'top_center';
-    const toolTracePullClass = osTheme.chatMessageSpacing === 'compact' ? '-mt-2'
-        : osTheme.chatMessageSpacing === 'spacious' ? (topCenterTimestamp ? '-mt-5' : '-mt-6')
-        : (topCenterTimestamp ? '-mt-2.5' : '-mt-5');
 
     // Reset active category if it becomes invisible for the current character
     useEffect(() => {
@@ -5047,7 +5061,8 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                     // activeMsgRuntime 的 mcdInheritMeta），所以只在这条推送的最后一条底下画，
                     // 不然一句回复底下能排出三行一模一样的字。
                     // 多选状态下不画：跟旁边那两块浮层一样，让位给选择框。
-                    const toolTraceText = selectionMode
+                    // 「聊天装扮 → 布局」关掉工具记录时也不画（只是不显示，数据照样留在消息里）。
+                    const toolTraceText = selectionMode || osTheme.chatHideToolTrace
                         ? '' : formatAmsgToolTrace((m.metadata as any)?.amsgToolTrace);
                     const pushMessageId = (m.metadata as any)?.activeMsg2?.messageId;
                     const showToolTrace = !!toolTraceText
@@ -5115,14 +5130,8 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                             onOpenCollaborationFile={handleOpenCollaborationFile}
                             thinkingChainOptions={thinkingChainOptions}
                             sendPhase={m.role === 'user' && sendProgress?.messageId === m.id ? sendProgress.phase : undefined}
+                            toolTrace={showToolTrace ? toolTraceText : undefined}
                         />
-                        {showToolTrace && (
-                            <div className={`px-3 mb-4 ${breaksWithNext ? toolTracePullClass : ''}`}>
-                                <div className="ml-12 text-[10px] leading-relaxed text-slate-400">
-                                    调用了工具：{toolTraceText}
-                                </div>
-                            </div>
-                        )}
                         </div>
                     );
                 })}
@@ -5579,6 +5588,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                 translationStyle={translationStyle}
                 subtitleSettings={subtitleSettings}
                 appearanceFonts={osAppearanceFonts}
+                appearanceFontId={isSavedFontId(baseOsTheme?.customFont) ? baseOsTheme.customFont : undefined}
                 onSetSubtitleSettings={settings => {
                     if (!activeCharacterId) return;
                     saveSubtitleSettings(activeCharacterId, settings);

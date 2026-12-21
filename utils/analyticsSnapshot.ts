@@ -56,6 +56,7 @@ import { reducedBlurSetting } from './blurPolicy';
 import { isUsageReminderEnabled } from './usageReminder';
 import { IS_IOS_PACKAGE } from './iosPackage';
 import { readAppLockSettings } from './appLock';
+import { sparkRetentionSnapshotValue } from './sparkRetention';
 
 /** 布尔开关转「开 / 关」，带默认值。 */
 const onOff = (v: boolean | undefined, dflt = false) => ((v ?? dflt) ? '开' : '关');
@@ -101,6 +102,17 @@ export async function collectDataScale(characters: CharacterProfile[]): Promise<
     };
 }
 
+/** 用户从组件库加出来的实例数：实例表里带 `#` 的键（不带 `#` 的是默认实例的设置，不算）。 */
+function addedWidgetCount(instances: unknown): number {
+    return instances && typeof instances === 'object' ? Object.keys(instances).filter(id => id.includes('#')).length : 0;
+}
+
+/** 桌面上有没有被移除的默认组件：音乐、方图看两个显隐开关，其余看 launcherRemovedWidgets。 */
+function removedDefaultWidget(theme: OSTheme): boolean {
+    return theme.launcherMusicVisible === false || theme.launcherImageVisible === false
+        || (Array.isArray(theme.launcherRemovedWidgets) && theme.launcherRemovedWidgets.length > 0);
+}
+
 /**
  * 收集「当前在用的是哪套外观」。
  *
@@ -130,6 +142,11 @@ export function collectAppearance(
         减弱模糊: reducedBlurSetting(),
         // 自定义字体是用户上传的文件或自填 URL，只报用没用，绝不报是什么
         自定义字体: theme.customFont ? '用了' : '没用',
+        // 桌面组件库（docs/launcher-widgets.md）：只数个数、报有没有，实例 id、模板名字和内容、CSS、角色 id、图片一概不碰
+        桌面加的组件: bucketFewCount(addedWidgetCount(theme.launcherWidgetInstances)),
+        桌面自制模板: bucketFewCount(Array.isArray(theme.launcherCustomWidgets) ? theme.launcherCustomWidgets.length : 0),
+        桌面组件样式: typeof theme.launcherWidgetCss === 'string' && theme.launcherWidgetCss.trim() ? '用了' : '没用',
+        移除过默认组件: removedDefaultWidget(theme) ? '是' : '否',
         // ── 聊天外观 ──
         气泡主题: presetOrCustom(activeChar?.bubbleStyle, Object.keys(PRESET_THEMES)),
         气泡样式: theme.chatBubbleStyle ?? 'modern',
@@ -157,6 +174,7 @@ export function collectAppearance(
         隐藏侧贴边: onOff(theme.chatSnapToEdge),
         // ── 开关 ──
         隐藏情绪栏: onOff(theme.chatHideHeaderBuffs),
+        隐藏工具调用: onOff(theme.chatHideToolTrace),
         // 白框自定义 CSS 是用户写的代码，只报用没用
         自定义白框CSS: theme.chatChromeCustomCss ? '用了' : '没用',
         // ── 提示音：内置音效报 key，用户填的直链或上传的音频一律 custom ──
@@ -578,7 +596,6 @@ export function collectFeatureFlags(src: FeatureSources): Record<string, string>
         MCP原生工具调用: getMcpUseNativeTools() ? '开' : '关',
         // 用户有没有放开「云端不经确认执行破坏性工具」。
         MCP云端破坏性工具: onOff(getMcpAllowCloudDestructive()),
-        QQ桥接: triState(hasLocalValue('qqBridge:wsUrl'), isLocalFlagOn('qqBridge:enabled', '1')),
 
         // ── 数据与备份 ──
         云端备份: triState(
@@ -643,6 +660,10 @@ export function collectFeatureFlags(src: FeatureSources): Record<string, string>
 
         // ── 应用锁 ──
         应用锁: appLockStage(src.characters),
+
+        // ── Spark ──
+        // 「最多留」和「保存多久」压成一格（如「300条 一直留」），省一格属性宽度；没定过默认值报「未设定」。
+        Spark帖子保留: sparkRetentionSnapshotValue(),
     };
 }
 

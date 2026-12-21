@@ -248,6 +248,17 @@ describe('当前功能启用 · 不泄漏配置内容', () => {
         localStorage.setItem(APP_LOCK_SETTINGS_KEY, JSON.stringify({ apps: [POISON.url, POISON.token], chat: true }));
         expectNoLeak(collectFeatureFlags(poisonedSources({ characters: [enabledChar] })));
     });
+    it('Spark 帖子保留只报写死的档位，存档里的怪值不原样带出去', () => {
+        expect(collectFeatureFlags(poisonedSources()).Spark帖子保留).toBe('未设定');
+        localStorage.setItem('spark_post_retention_v1', JSON.stringify({ maxPosts: 300, keepDays: 0 }));
+        expect(collectFeatureFlags(poisonedSources()).Spark帖子保留).toBe('300条 一直留');
+        localStorage.setItem('spark_post_retention_v1', JSON.stringify({ maxPosts: 0, keepDays: 30 }));
+        expect(collectFeatureFlags(poisonedSources()).Spark帖子保留).toBe('不限 30天');
+        localStorage.setItem('spark_post_retention_v1', JSON.stringify({ maxPosts: POISON.key, keepDays: POISON.url }));
+        expect(collectFeatureFlags(poisonedSources()).Spark帖子保留).toBe('未设定');
+        expectNoLeak(collectFeatureFlags(poisonedSources()));
+    });
+
     it('所有配置塞满密钥地址名字，上报里一个片段都不出现', () => {
         localStorage.setItem('aetheros.mcp.servers', JSON.stringify([
             { id: 'a', name: POISON.myName, url: POISON.url, enabled: true, tools: [{ name: 'x' }] },
@@ -391,15 +402,6 @@ describe('当前功能启用 · 开关值的判定', () => {
         expect(flags.协同文件数).toBe('1');
     });
 
-    it("QQ 桥的 enabled 存 '0' 时算关着，不能当成「有值就是开」", () => {
-        localStorage.setItem('qqBridge:wsUrl', POISON.url);
-        localStorage.setItem('qqBridge:enabled', '0');
-        expect(collectFeatureFlags(poisonedSources()).QQ桥接).toBe('配了没开');
-
-        localStorage.setItem('qqBridge:enabled', '1');
-        expect(collectFeatureFlags(poisonedSources()).QQ桥接).toBe('开');
-    });
-
     it('MCP 分开数「配了几个 / 启用几个 / 连通几个」', () => {
         localStorage.setItem('aetheros.mcp.servers', JSON.stringify([
             { id: 'a', name: 'a', url: 'https://a.invalid', enabled: true, tools: [{ name: 'x' }] },
@@ -490,6 +492,34 @@ describe('当前外观 · 不泄漏用户自己捏的东西', () => {
         const flags = collectAppearance({} as OSTheme, undefined);
         expect(flags.减弱模糊).toBe('关');
         expectNoLeak(flags);
+    });
+
+    it('桌面组件库只报个数档位和有没有，模板、CSS、角色 id、图片令牌、实例 id 都不出去', () => {
+        const theme = {
+            launcherWidgetInstances: {
+                [`widget:photo#${POISON.dbId}`]: { config: { image: `blobref:${POISON.token}` } },
+                [`widget:custom:${POISON.key}#a1`]: { config: { charId: POISON.myName } },
+                'widget:character': { config: { charId: POISON.myName } },
+            },
+            launcherCustomWidgets: [{ id: POISON.key, name: POISON.myName, sizes: ['2x2'], html: `<div>${POISON.token}</div>`, css: POISON.css }],
+            launcherWidgetCss: POISON.css,
+            launcherRemovedWidgets: [POISON.url],
+        } as unknown as OSTheme;
+        const flags = collectAppearance(theme, undefined);
+        expectNoLeak(flags);
+        // 默认实例的设置（不带 #）不算加出来的组件
+        expect(flags.桌面加的组件).toBe('2-3');
+        expect(flags.桌面自制模板).toBe('1');
+        expect(flags.桌面组件样式).toBe('用了');
+        expect(flags.移除过默认组件).toBe('是');
+
+        const untouched = collectAppearance({} as OSTheme, undefined);
+        expect(untouched).toMatchObject({ 桌面加的组件: '0', 桌面自制模板: '0', 桌面组件样式: '没用', 移除过默认组件: '否' });
+        expect(collectAppearance({ launcherMusicVisible: false } as OSTheme, undefined).移除过默认组件).toBe('是');
+        // 形状不对的值不抛错，也不原样带出去
+        const dirty = collectAppearance({ launcherWidgetInstances: POISON.url, launcherCustomWidgets: POISON.url, launcherWidgetCss: 42 } as unknown as OSTheme, undefined);
+        expectNoLeak(dirty);
+        expect(dirty).toMatchObject({ 桌面加的组件: '0', 桌面自制模板: '0', 桌面组件样式: '没用' });
     });
 
     it('没设过的项报默认值，不缺席也不报 undefined', () => {
@@ -746,7 +776,8 @@ describe('快照事件的属性宽度', () => {
     const plainChar = (id: string) => ({ id, name: '小明' } as unknown as CharacterProfile);
 
     it('当前外观', () => {
-        expect(Object.keys(collectAppearance({} as OSTheme, undefined)).length).toBeLessThanOrEqual(41);
+        // 46：桌面组件库的四项（加的组件、自制模板、组件样式、移除过默认组件），加上「通话角色构图」和聊天的「隐藏工具调用」。这一组没有留余量，再加先腾格子，没用的项该删就删。
+        expect(Object.keys(collectAppearance({} as OSTheme, undefined)).length).toBeLessThanOrEqual(46);
     });
 
     it('当前角色设置', () => {
@@ -761,6 +792,7 @@ describe('快照事件的属性宽度', () => {
     });
 
     it('当前功能启用', () => {
+        // 加 Spark 帖子保留（两个设置压成一格）时腾掉了 QQ 桥接（App 已从桌面隐藏，快照里全是「没配」），总数不变。
         expect(Object.keys(collectFeatureFlags(poisonedSources())).length).toBeLessThanOrEqual(43);
     });
 });

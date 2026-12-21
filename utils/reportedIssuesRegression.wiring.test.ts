@@ -12,9 +12,15 @@ describe('用户反馈回归保护', () => {
         const source = read('../components/date/DateSession.tsx');
         const inputLayer = source.slice(source.indexOf('{/* Input Layer */}'), source.indexOf('{/* Settings Overlay */}'));
 
-        expect(inputLayer).toContain('w-[90%] min-w-0 max-w-lg');
-        expect(inputLayer).toContain('className={`min-w-0 flex-1');
-        expect(inputLayer).toContain('className="shrink-0 px-4 sm:px-6');
+        // 输入栏样式在 dateActions.css 的 date-composer 系列类里：外层、行、textarea 都要 min-width: 0，发送按钮不收缩
+        const css = read('../components/date/dateActions.css');
+        expect(inputLayer).toContain('className="date-composer__input"');
+        expect(inputLayer).toContain('className="date-composer__send"');
+        expect(css).toMatch(/\.date-composer \{[^}]*min-width: 0;/);
+        expect(css).toMatch(/\.date-composer__row \{[^}]*min-width: 0;/);
+        expect(css).toMatch(/\.date-composer__input \{[^}]*flex: 1; min-width: 0;/);
+        expect(css).toMatch(/\.date-composer__actions \{[^}]*flex-shrink: 0;/);
+        expect(css).toMatch(/\.date-composer__send \{[^}]*flex-shrink: 0;/);
     });
 
     it('剧情重试会在再次生成前先尝试归档，避免超长上下文把后置归档永久卡死', () => {
@@ -61,7 +67,8 @@ describe('用户反馈回归保护', () => {
         expect(osContext).toContain('clampClaudeTemperature(parsed)');
         // 真正的发送口现在是带重试的 fetchLlm(...)，不再直接调 originalFetch
         expect(osContext.indexOf('clampClaudeTemperature(parsed)'))
-            .toBeLessThan(osContext.indexOf('await fetchLlm(sendArgs[0], sendArgs[1], originalFetch, true)'));
+            .toBeLessThan(osContext.indexOf('await fetchLlm(sendArgs[0], sendArgs[1], modelTransport, true)'));
+
     });
 
     it('静态 PNG 触摸反馈不再按情绪 key 重挂载图片或重播闪白动画', () => {
@@ -79,7 +86,9 @@ describe('用户反馈回归保护', () => {
         const item = read('../components/chat/MessageItem.tsx');
 
         expect(chat).toContain('chat_translate_expanded_${activeCharacterId}');
-        expect(modals).toContain('原文与译文同时展开');
+        const picker = read('../components/chat/TranslationStylePicker.tsx');
+        expect(modals).toContain('<TranslationStylePicker value={translationExpanded ? translationStyle');
+        expect(picker).toContain("['bubble', '同时展开'");
         expect(item).toContain('showExpandedTranslation');
         expect(item).toContain('{renderContent(langBContent)}');
     });

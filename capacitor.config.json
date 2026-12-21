@@ -7,11 +7,14 @@
     "cleartext": true
   },
   "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["alert"]
+    },
     "SplashScreen": {
       "launchShowDuration": 0
     },
     "Keyboard": {
-      "resize": "body",
+      "resize": "native",
       "style": "dark",
       "resizeOnFullScreen": true
     }

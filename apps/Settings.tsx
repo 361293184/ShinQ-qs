@@ -88,6 +88,7 @@ import {
 import { flushAmsg2AfterReenable, setAmsg2GlobalEnabled } from '../utils/amsgGlobalSwitch';
 import VersionInfo from '../components/settings/VersionInfo';
 import LegalAboutLinks from '../components/legal/LegalAboutLinks';
+import DevDebugAboutRow from '../components/settings/DevDebugAboutRow';
 import SullySupportEntry, { SupportIcon } from '../components/settings/SullySupportEntry';
 import ApiCallLogModal from '../components/settings/ApiCallLogModal';
 import StorageUsagePanel from '../components/settings/StorageUsagePanel';
@@ -106,6 +107,8 @@ import {
 import { normalizeApiBaseUrl, normalizeApiCredential, normalizeApiModel } from '../utils/apiConfigNormalize';
 import { configFromPreset, findActivePresetId, presetDiffersFromConfig, type PresetSwitchPatch } from '../utils/apiPresetSwitch';
 import type { APIConfig, TtsProvider, SttProvider } from '../types';
+import { AppID } from '../types';
+import { appShortcutLaunch } from '../utils/appShortcutLaunch';
 import {
     STT_PROVIDER_OPTIONS,
       isSttProviderConfigured,
@@ -214,8 +217,8 @@ const SettingsSection: React.FC<{
     badge?: React.ReactNode;
     actions?: React.ReactNode;
     sectionProps?: Record<string, any>;
-    /** 被外部定位时先调用，用来切到目标所在的页签 */
-    onFocusRequest?: () => void;
+    /** 被外部定位时先调用，用来切到目标所在的页签；detail 是定位请求带的子目标（比如 API 配置的 'logs'） */
+    onFocusRequest?: (detail?: string) => void;
     onServiceFocus?: (target: string, provider?: string) => void;
     children: React.ReactNode;
 }> = ({ icon, title, badge, actions, sectionProps, onFocusRequest, onServiceFocus, children }) => {
@@ -224,8 +227,8 @@ const SettingsSection: React.FC<{
     const [open, setOpen] = useState(() => title === 'API 配置' && guideStep === 0);
     const sectionRef = useRef<HTMLElement>(null);
     const [focusRequest, setFocusRequest] = useState(0);
-    useSettingsFocus(title === 'API 配置' ? 'api' : title === '备份与恢复' ? 'backup' : undefined, () => {
-        onFocusRequest?.(); setOpen(true); setFocusRequest(value => value + 1);
+    useSettingsFocus(title === 'API 配置' ? 'api' : title === '备份与恢复' ? 'backup' : undefined, detail => {
+        onFocusRequest?.(detail); setOpen(true); setFocusRequest(value => value + 1);
     });
     const detailSelector = useRef('');
     const focusDetail = (selector: string) => {
@@ -648,6 +651,7 @@ const Settings: React.FC = () => {
       characters, characterGroups, groups, userProfile,
       cloudBackupConfig, updateCloudBackupConfig,
       cloudBackupToWebDAV, cloudRestoreFromWebDAV, listCloudBackups,
+      openApp,
   } = useOS();
   const { requestConfirm, confirmDialog } = useConfirmDialog();
   
@@ -771,13 +775,15 @@ const Settings: React.FC = () => {
   
   // UI States
   const [showSupport, setShowSupport] = useState(false);
+  const [supportLanding, setSupportLanding] = useState<'report' | 'payment' | undefined>();
   const supportEntryRef = useRef<HTMLButtonElement>(null);
   const supportWasOpen = useRef(false);
-  useSettingsFocus('support', () => {
+  useSettingsFocus('support', detail => {
       // iOS 包不带打赏入口：打赏须走应用内购买（docs/ios-package.md）。
       if (!packageHas('tipping')) return;
       supportEntryRef.current?.scrollIntoView({ block: 'center' });
       trackEvent('打开打赏 Sully', { 入口: '更新提醒' });
+      setSupportLanding(detail === 'report' || detail === 'payment' ? detail : undefined);
       setShowSupport(true);
   });
   useLocalBackHandler(() => { setShowSupport(false); return true; }, 30, showSupport);
@@ -3608,7 +3614,10 @@ const Settings: React.FC = () => {
             </>}
             </SettingsTabs>
             {/* 以下本地、云端共用：存储占用、网页缓存、提醒与维护 */}
-            <StorageUsagePanel />
+            <StorageUsagePanel onManageFonts={() => {
+                appShortcutLaunch.request({ appId: AppID.Appearance, entryId: 'fonts' });
+                openApp(AppID.Appearance);
+            }} />
             <WebCacheControl />
             {/* 备份提醒频率：糯米机数据只在本机，隔 N 天没导出会弹一次提醒 */}
             <div className="mb-4 p-3.5 bg-gradient-to-br from-rose-50 to-orange-50 border border-rose-100 rounded-xl">
@@ -3669,7 +3678,7 @@ const Settings: React.FC = () => {
                     </svg>
                 </div>
             }
-            onFocusRequest={() => setApiTab('chat')}
+            onFocusRequest={detail => setApiTab(detail === 'logs' ? 'logs' : 'chat')}
         >
             <SettingsTabs prefix="settings-api" label="API 类型" selected={apiTab} onSelect={setApiTab}
                 tabs={[{ id: 'chat', label: '对话' }, { id: 'vision', label: isVisionApiReady(apiConfig.visionApi) ? '识图 · 已接入' : '识图 · 未接入' }, { id: 'video', label: '视频理解' }, { id: 'logs', label: 'API 调用记录' }]}>
@@ -4585,7 +4594,7 @@ const Settings: React.FC = () => {
 
         {!floating && <>
         <ActiveMsgSettingsEntry onOpen={openAmsgPage} connected={Boolean(amsgGlobalConfig?.initializedAt && amsgGlobalConfig.workerUrl?.trim())} enabled={amsgGlobalConfig?.workerUrl?.trim() ? isAmsg2GloballyEnabled(amsgGlobalConfig) : undefined} cronPaused={amsgCloudCronPaused} toggling={amsgGlobalToggling} onToggle={next => void handleToggleAmsg2Global(next)} />
-        {packageHas('tipping') && <SullySupportEntry ref={supportEntryRef} onOpen={() => { trackEvent('打开打赏 Sully', { 入口: '设置' }); setShowSupport(true); }} />}
+        {packageHas('tipping') && <SullySupportEntry ref={supportEntryRef} onOpen={() => { trackEvent('打开打赏 Sully', { 入口: '设置' }); setSupportLanding(undefined); setShowSupport(true); }} />}
 
         {/* 自定义网络代理 — 刻意低调的高级入口。默认折叠，不主动指引基本发现不了。
             普通用户无需配置：默认走作者部署的公共 Worker，所有功能开箱即用。 */}
@@ -4733,6 +4742,7 @@ const Settings: React.FC = () => {
             }
         >
             <LegalAboutLinks />
+            {IS_IOS_PACKAGE && <DevDebugAboutRow />}
         </SettingsSection>
 
         <VersionInfo />
@@ -4902,7 +4912,7 @@ const Settings: React.FC = () => {
           <section className="sully-support support-page" aria-label="打赏 Sully" onKeyDown={event => {
               if (event.key === 'Escape') { event.stopPropagation(); setShowSupport(false); }
           }}><div className="support-loading"><header className="support-header"><button autoFocus className="header-back" type="button" onClick={() => setShowSupport(false)} aria-label="返回设置"><SupportIcon name="back" /></button><h1>打赏 Sully</h1><span /></header><p role="status">猫猫正在准备小票…</p></div></section>
-      }><SullySupportPage onClose={() => setShowSupport(false)} /></React.Suspense>}
+      }><SullySupportPage key={supportLanding} initialReport={supportLanding === 'report'} initialPayment={supportLanding === 'payment'} characterGroups={characterGroups} characters={characters} userProfile={userProfile} onClose={() => setShowSupport(false)} /></React.Suspense>}
 
       {/* Cloud Config Modal */}
       <Modal isOpen={showCloudModal} title="云端备份配置" onClose={() => setShowCloudModal(false)}>

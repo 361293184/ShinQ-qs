@@ -8,6 +8,7 @@ const read = (relative: string): string =>
 const storySource = read('../components/date/story/StoryTheaterSession.tsx');
 const editorSource = read('../components/date/story/StoryTheaterEditor.tsx');
 const osContextSource = read('../context/OSContext.tsx');
+const diagnosisSource = read('./networkFailureDiagnosis.ts');
 
 const sliceBetween = (source: string, startAnchor: string, endAnchor: string): string => {
     const start = source.indexOf(startAnchor);
@@ -34,23 +35,26 @@ describe('story theater billing safety wiring', () => {
     it('does not silently issue a second physical chat completion request', () => {
         const interceptorSource = sliceBetween(osContextSource, 'const patchedFetch = async', 'window.fetch = patchedFetch;');
 
-        // 上游把物理请求收拢到 fetchLlm（内部只调一次 originalFetch，失败不重发）
-        expect(interceptorSource.match(/await fetchLlm\(/g) || []).toHaveLength(1);
-        expect(interceptorSource).toContain('await fetchLlm(sendArgs[0], sendArgs[1], originalFetch, true)');
+        // 真正发出请求的只有 fetchLlm 这一处；fetchLlm 内每条分支只调一次 transport，不自动重试
+        expect(interceptorSource.match(/await (?:originalFetch|fetchLlm|modelTransport|androidModelHttp|demoModelFetch)\(/g) || []).toHaveLength(1);
+        expect(interceptorSource).toContain('await fetchLlm(sendArgs[0], sendArgs[1], modelTransport, true)');
         expect(interceptorSource).not.toContain('回退原请求重发');
     });
 
     it('labels story requests and wires same-endpoint evidence into CORS diagnostics', () => {
         const interceptorSource = sliceBetween(osContextSource, 'const patchedFetch = async', 'window.fetch = patchedFetch;');
 
-        expect(storySource).toContain("purpose: '剧情见面生成'");
+        expect(storySource).toContain("purpose = '剧情见面生成',");
+        expect(storySource).toContain("__sullyMeta: { appId: 'date', appName: '见面', ...theaterCharMeta, purpose }");
         expect(storySource).toContain('prepareStoryGenerationSettings(settings, entry.omitSamplingParams === true)');
         expect(editorSource).toContain("value={draft.omitSamplingParams === true}");
         expect(editorSource).toContain("update('omitSamplingParams', value)");
         expect(editorSource).toContain('默认关闭');
         expect(storySource).toContain('剧情请求被上游/网关断开');
         expect(interceptorSource).toContain('recentSuccessfulFetches.set(requestComparisonKey');
-        expect(interceptorSource).toContain('summarizeFetchRequestBody((sendArgs[1] as any)?.body)');
-        expect(interceptorSource).toContain('recentSuccessfulSameRequest: recentSuccess');
+        // 失败日志把实际发出的请求体交给 buildFetchFailureSystemLog，由它生成请求摘要
+        expect(interceptorSource).toContain('const body = (sendArgs[1] as any)?.body;');
+        expect(interceptorSource).toMatch(/buildFetchFailureSystemLog\(\{[^}]*\bbody,[^}]*recentSuccessfulSameRequest: recentSuccessfulFetches\.get\(requestComparisonKey\)/);
+        expect(diagnosisSource).toContain('requestSummary: summarizeFetchRequestBody(input.body)');
     });
 });

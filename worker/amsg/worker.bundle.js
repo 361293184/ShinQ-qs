@@ -476,6 +476,10 @@ var WEATHER_SOURCE_LABELS = {
   wttr: "\u514D\u8D39\u6E90 2 \xB7 wttr.in",
   owm: "OpenWeatherMap"
 };
+var weatherSourceOrder = (apiKey, freeSource) => {
+  const preferred = normalizeFreeWeatherSource(freeSource);
+  return [...apiKey?.trim() ? ["owm"] : [], preferred, preferred === "wttr" ? "open-meteo" : "wttr"];
+};
 
 // utils/proxyWorker.ts
 var DEFAULT_PROXY_WORKER = "https://proxy.friedsully.com";
@@ -1957,7 +1961,7 @@ function pickStaleStoppedReplyKeys(rows, nowMs = Date.now(), protectKey) {
   return [...stale];
 }
 
-// node_modules/.pnpm/@rei-standard+amsg-server@4.0.0-next.5_@neondatabase+serverless@1.1.0_pg@8.22.0/node_modules/@rei-standard/amsg-server/dist/chunk-R2CRPRKR.mjs
+// node_modules/.pnpm/@rei-standard+amsg-server@4.0.0-next.6_@neondatabase+serverless@1.1.0_pg@8.22.0/node_modules/@rei-standard/amsg-server/dist/chunk-R2CRPRKR.mjs
 var CLEANUP_BATCH_LIMIT = 100;
 var UPDATABLE_COLUMNS = /* @__PURE__ */ new Set([
   "user_id",
@@ -1977,7 +1981,7 @@ var UPDATABLE_COLUMNS = /* @__PURE__ */ new Set([
 var TASK_DELIVERY_COLUMNS = "id, user_id, uuid, encrypted_payload, message_type, next_send_at, retry_after, status, retry_count";
 var TASK_DETAIL_COLUMNS = "id, user_id, uuid, encrypted_payload, message_type, next_send_at, status, retry_count, last_error, created_at, updated_at";
 
-// node_modules/.pnpm/@rei-standard+amsg-shared@0.5.0-next.0/node_modules/@rei-standard/amsg-shared/dist/index.mjs
+// node_modules/.pnpm/@rei-standard+amsg-shared@0.5.0-next.1/node_modules/@rei-standard/amsg-shared/dist/index.mjs
 var TEXT_ENCODER = new TextEncoder();
 var TEXT_DECODER = new TextDecoder("utf-8", { fatal: false });
 function toUint8(buf) {
@@ -2117,12 +2121,13 @@ function validateLlmMessagesShape(messages) {
   }
   return null;
 }
+var DEFAULT_LLM_TIMEOUT_MS = 6e5;
 var UPSTREAM_ERROR_DETAIL_MAX_CHARS = 300;
 var UPSTREAM_ERROR_CODE_MAX_CHARS = 64;
 var UPSTREAM_ERROR_BODY_MAX_BYTES = 16 * 1024;
 async function callLlm(payload, options = {}) {
   const requireContent = options.requireContent !== false;
-  const timeoutMs = typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 3e5;
+  const timeoutMs = typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_LLM_TIMEOUT_MS;
   const fetchImpl = options.fetch || globalThis.fetch;
   const normalizedApiUrl = normalizeAiApiUrl(payload.apiUrl);
   const requestBody = buildLlmRequestBody(payload, options);
@@ -3215,7 +3220,7 @@ function stringifyDecisionForError(value) {
   }
 }
 
-// node_modules/.pnpm/@rei-standard+amsg-server@4.0.0-next.5_@neondatabase+serverless@1.1.0_pg@8.22.0/node_modules/@rei-standard/amsg-server/dist/chunk-NRKDZY72.mjs
+// node_modules/.pnpm/@rei-standard+amsg-server@4.0.0-next.6_@neondatabase+serverless@1.1.0_pg@8.22.0/node_modules/@rei-standard/amsg-server/dist/chunk-3XOIP54U.mjs
 var DAY_MS2 = 24 * 60 * 60 * 1e3;
 var MAX_LISTED_SKIPPED_OCCURRENCES = 32;
 var MAX_ADJUST_STEPS = 32;
@@ -5541,7 +5546,7 @@ async function runFireChain({
       hookController,
       makeError: () => totalTimeoutError(totalTimeoutMs, iteration + 1)
     });
-    const roundTimeoutMs = Math.max(1, Math.min(3e5, deadline - nowFn()));
+    const roundTimeoutMs = Math.max(1, Math.min(DEFAULT_LLM_TIMEOUT_MS, deadline - nowFn()));
     progress.llmCalls++;
     const { response: llmResponse } = await callLlm2(
       {
@@ -6515,8 +6520,8 @@ async function processSingleMessage(task, ctx, providedMasterKey, predecrypted =
     };
   }
 }
-var DEFAULT_CLAIM_LEASE_MS = 10 * 60 * 1e3;
 var CLAIM_LEASE_MARGIN_MS = 2 * 60 * 1e3;
+var DEFAULT_CLAIM_LEASE_MS = DEFAULT_LLM_TIMEOUT_MS + CLAIM_LEASE_MARGIN_MS;
 var DEFAULT_LEASE_HEARTBEAT_MS = 30 * 1e3;
 var DEFAULT_HEARTBEAT_LEASE_TTL_MS = 90 * 1e3;
 var STALE_AFTER_MS = 60 * 60 * 1e3;
@@ -10480,7 +10485,7 @@ function createClientStateNamespacesHandler(ctx) {
   }
   return { GET };
 }
-var SERVER_VERSION = true ? "4.0.0-next.5" : "0.0.0-dev";
+var SERVER_VERSION = true ? "4.0.0-next.6" : "0.0.0-dev";
 var SERVER_FEATURES = Object.freeze([
   "client-state",
   "client-state-chunking",
@@ -12178,7 +12183,7 @@ function createSingleUserCloudflareWorker(buildConfig, options = {}) {
       // 分组串行：(task) => 分组标识 | null。同一分组的任务同时只跑一条，
       // 跨跳也算（见 lib/run-tick.js）。不配 = 全并发，与以前一致。
       serializeBy: cfg.serializeBy,
-      // 任务占位租期（只在心跳关掉时生效；默认 10 分钟，随 totalTimeoutMs 抬高）。
+      // 任务占位租期（只在心跳关掉时生效；默认 12 分钟，随 totalTimeoutMs 抬高）。
       claimLeaseMs: cfg.claimLeaseMs,
       // 租约心跳间隔（默认 30s；0 = 关掉心跳，退回一次性长租约）。
       leaseHeartbeatMs: cfg.leaseHeartbeatMs,
@@ -12496,7 +12501,7 @@ function extractFriendFeedReplyTags(raw, namespace = "FRIEND_FEED_REPLY") {
   return { text: text2 + raw.slice(cursor), actions };
 }
 
-// node_modules/.pnpm/@rei-standard+amsg-instant@0.12.0-next.0/node_modules/@rei-standard/amsg-instant/dist/index.mjs
+// node_modules/.pnpm/@rei-standard+amsg-instant@0.12.0-next.1/node_modules/@rei-standard/amsg-instant/dist/index.mjs
 var MAX_REQUEST_BODY_BYTES = 32 * 1024 * 1024;
 var WEB_PUSH_MAX_BODY_BYTES2 = 4096;
 var WEB_PUSH_ENCRYPTION_OVERHEAD_BYTES2 = 16 + 4 + 1 + 65 + 1 + 16;
@@ -14817,7 +14822,7 @@ function buildScheduledPush(message, build, extraMeta, bannerBody) {
 }
 
 // utils/amsgBundleVersion.ts
-var AMSG_BUNDLE_VERSION = "2026-11-30";
+var AMSG_BUNDLE_VERSION = "2026-12-01";
 
 // worker/amsg/src/reproduction.ts
 async function writeDiagnosticStage(writeState, runId, event, fields = {}) {
@@ -15442,10 +15447,7 @@ var fetchOwmWeather = async (city, apiKey, timeoutMs = WEATHER_REQUEST_TIMEOUT_M
     city: data.name
   };
 };
-var fetchOpenMeteoWeather = async (city, timeoutMs = WEATHER_REQUEST_TIMEOUT_MS) => {
-  city = city.trim();
-  if (!city) throw new Error("\u8BF7\u5148\u586B\u5199\u57CE\u5E02");
-  const deadline = Date.now() + timeoutMs;
+var resolveOpenMeteoPlace = async (city, deadline) => {
   let geo = geocodeCache.get(city);
   if (!geo) {
     const lookup = (name) => fetchWeatherJson(
@@ -15466,6 +15468,13 @@ var fetchOpenMeteoWeather = async (city, timeoutMs = WEATHER_REQUEST_TIMEOUT_MS)
     geo = { latitude: hit.latitude, longitude: hit.longitude, name: hit.name };
     geocodeCache.set(city, geo);
   }
+  return geo;
+};
+var fetchOpenMeteoWeather = async (city, timeoutMs = WEATHER_REQUEST_TIMEOUT_MS) => {
+  city = city.trim();
+  if (!city) throw new Error("\u8BF7\u5148\u586B\u5199\u57CE\u5E02");
+  const deadline = Date.now() + timeoutMs;
+  const geo = await resolveOpenMeteoPlace(city, deadline);
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${geo.latitude}&longitude=${geo.longitude}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code&timezone=auto`;
   const data = await fetchWeatherJson(url, "Open-Meteo \u5929\u6C14\u670D\u52A1", deadline - Date.now());
   const current = data?.current;
@@ -15532,6 +15541,7 @@ var WWO_TO_WMO = {
   392: 95,
   395: 95
 };
+var wttrCondition = (code) => code === 149 ? { description: "\u973E", icon: "50d" } : [182, 317, 320, 362, 365].includes(code) ? { description: "\u96E8\u5939\u96EA", icon: "13d" } : [392, 395].includes(code) ? { description: "\u96F7\u9635\u96EA", icon: "13d" } : WMO_WEATHER_CODES[WWO_TO_WMO[code]];
 var fetchWttrWeather = async (city, timeoutMs = WEATHER_REQUEST_TIMEOUT_MS) => {
   city = city.trim();
   if (!city) throw new Error("\u8BF7\u5148\u586B\u5199\u57CE\u5E02");
@@ -15543,8 +15553,7 @@ var fetchWttrWeather = async (city, timeoutMs = WEATHER_REQUEST_TIMEOUT_MS) => {
   if (![temp, feelsLike, humidity].every(isWeatherNumber) || humidity < 0 || humidity > 100) {
     throw new Error("wttr.in \u5929\u6C14\u6570\u636E\u4E0D\u5B8C\u6574\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
   }
-  const code = number(current?.weatherCode);
-  const mapped = code === 149 ? { description: "\u973E", icon: "50d" } : [182, 317, 320, 362, 365].includes(code) ? { description: "\u96E8\u5939\u96EA", icon: "13d" } : [392, 395].includes(code) ? { description: "\u96F7\u9635\u96EA", icon: "13d" } : WMO_WEATHER_CODES[WWO_TO_WMO[code]];
+  const mapped = wttrCondition(number(current?.weatherCode));
   const description = current.lang_zh?.[0]?.value || current.lang_xx?.[0]?.value || current.weatherDesc?.[0]?.value;
   return {
     temp: Math.round(temp),
@@ -15565,8 +15574,7 @@ var fetchWeatherOrThrow = async (city, apiKey, freeSource) => {
   city = city.trim();
   if (!city) throw new Error("\u8BF7\u5148\u586B\u5199\u57CE\u5E02");
   const key = apiKey?.trim() || "";
-  const preferred = normalizeFreeWeatherSource(freeSource);
-  const sources = [...key ? ["owm"] : [], preferred, preferred === "wttr" ? "open-meteo" : "wttr"];
+  const sources = weatherSourceOrder(key, freeSource);
   const failures = [];
   for (const source of sources) {
     try {
@@ -18141,7 +18149,7 @@ var feishuGetDiaryByDate = async (appId, appSecret, baseId, tableId, characterNa
 };
 
 // utils/appVersion.ts
-var APP_VERSION = "v3.17 (Mainland Relay)";
+var APP_VERSION = "v3.18 (Game Night)";
 var APP_VERSION_TAG = APP_VERSION.split(" ")[0];
 
 // utils/errorSelfCheck.ts
@@ -20228,6 +20236,64 @@ function buildScheduleChangeResult(args) {
   };
 }
 
+// utils/amsgApnsPush.ts
+var APNS_RELAY_ENDPOINT = /^https:\/\/[^/?#]+\/apns\/v1\/[0-9a-f]{64,200}$/;
+var isApnsRelayEndpoint = (endpoint) => typeof endpoint === "string" && APNS_RELAY_ENDPOINT.test(endpoint);
+var isSilentPushPayload = (payload) => {
+  const show = payload.notification?.show;
+  if (show === "never" || show === false) return true;
+  const kind = payload.messageKind;
+  return kind === "reasoning" || kind === "tool-request";
+};
+var readPushDisplay = (rawPayload) => {
+  let payload;
+  try {
+    payload = JSON.parse(rawPayload);
+  } catch {
+    payload = { body: rawPayload };
+  }
+  if (!payload || typeof payload !== "object") payload = { body: rawPayload };
+  if (isSilentPushPayload(payload)) return null;
+  const title = String(
+    payload.notification?.title ?? payload.title ?? payload.contactName ?? payload.metadata?.charName ?? "\u4E3B\u52A8\u6D88\u606F"
+  ).trim() || "\u4E3B\u52A8\u6D88\u606F";
+  const body = String(
+    payload.notification?.body ?? payload.message ?? payload.body ?? ""
+  ).trim() || "\u6709\u4E00\u6761\u65B0\u6D88\u606F";
+  const charId = String(payload.charId ?? payload.metadata?.charId ?? "").trim() || void 0;
+  return { payload, title, body, charId };
+};
+var utf83 = new TextEncoder();
+var jsonBytes = (text2) => utf83.encode(JSON.stringify(text2)).byteLength - 2;
+var truncateJsonText = (text2, maxBytes) => {
+  if (jsonBytes(text2) <= maxBytes) return text2;
+  const budget = maxBytes - jsonBytes("\u2026");
+  let used = 0;
+  let kept = "";
+  for (const char of text2) {
+    const cost = jsonBytes(char);
+    if (used + cost > budget) break;
+    used += cost;
+    kept += char;
+  }
+  return `${kept}\u2026`;
+};
+var TITLE_MAX_BYTES = 120;
+var BODY_MAX_BYTES = 2e3;
+var CHAR_ID_MAX_BYTES = 200;
+var buildApnsAlertContent = (rawPayload) => {
+  const display = readPushDisplay(rawPayload);
+  if (!display) return null;
+  const { payload, title, body, charId } = display;
+  return JSON.stringify({
+    title: truncateJsonText(title, TITLE_MAX_BYTES),
+    body: truncateJsonText(body, BODY_MAX_BYTES),
+    ...charId && jsonBytes(charId) <= CHAR_ID_MAX_BYTES ? { charId } : {},
+    // 'when-visible' 由 App 前台展示时自己处理，不算静音。
+    ...payload.notification?.silent === true ? { silent: true } : {}
+  });
+};
+
 // utils/amsgThirdPartyPush.ts
 var WXPUSHER_SIMPLE_PUSH_URL = "https://wxpusher.zjiecode.com/api/send/message/simple-push";
 function parseThirdPartyPushEndpoint(endpoint) {
@@ -20280,13 +20346,13 @@ function buildThirdPartyClickUrl(baseUrl, charId) {
 
 // worker/amsg/src/nativeFcm.ts
 var accessTokenCache = null;
-var utf83 = new TextEncoder();
+var utf84 = new TextEncoder();
 var bytesToB64u = (bytes) => {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 };
-var textToB64u = (value) => bytesToB64u(utf83.encode(value));
+var textToB64u = (value) => bytesToB64u(utf84.encode(value));
 var pemToPkcs8 = (raw) => {
   const base64 = raw.replace(/\\n/g, "\n").replace(/-----BEGIN PRIVATE KEY-----/g, "").replace(/-----END PRIVATE KEY-----/g, "").replace(/\s+/g, "");
   if (!base64) throw new Error("FCM_SERVICE_ACCOUNT_PRIVATE_KEY \u4E0D\u662F\u6709\u6548\u7684 PKCS#8 PEM");
@@ -20323,7 +20389,7 @@ var fetchFcmAccessToken = async (env) => {
     false,
     ["sign"]
   );
-  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, utf83.encode(unsigned));
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, utf84.encode(unsigned));
   const assertion = `${unsigned}.${bytesToB64u(new Uint8Array(signature))}`;
   const response = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -20376,7 +20442,7 @@ var buildFcmMessage = (token, rawPayload) => {
       }
     }
   };
-  const bytes = utf83.encode(JSON.stringify(result)).byteLength;
+  const bytes = utf84.encode(JSON.stringify(result)).byteLength;
   if (bytes > 4e3) throw new Error(`FCM_PAYLOAD_TOO_LARGE: ${bytes} bytes\uFF08\u5B89\u5168\u4E0A\u9650 4000\uFF09`);
   return result;
 };
@@ -20409,31 +20475,10 @@ var summarizePushErrorText = (raw) => {
   return trimmed.replace(/\s+/g, " ").slice(0, 300);
 };
 var createPushChannelError = (code, status, message) => Object.assign(new Error(message), { code, statusCode: status });
-var isSilentPushPayload = (payload) => {
-  const show = payload.notification?.show;
-  if (show === "never" || show === false) return true;
-  const kind = payload.messageKind;
-  if (kind === "reasoning" || kind === "tool-request") return true;
-  return false;
-};
 var buildThirdPartyPushRequest = (parsed, subscription, rawPayload) => {
-  let payload = {};
-  try {
-    payload = JSON.parse(rawPayload);
-  } catch {
-    payload = { body: rawPayload };
-  }
-  if (isSilentPushPayload(payload)) {
-    return null;
-  }
-  const title = String(
-    payload.notification?.title ?? payload.title ?? payload.contactName ?? payload.metadata?.charName ?? "\u4E3B\u52A8\u6D88\u606F"
-  ).trim() || "\u4E3B\u52A8\u6D88\u606F";
-  const actualBody = String(
-    payload.notification?.body ?? payload.message ?? payload.body ?? ""
-  ).trim();
-  const body = actualBody || "\u6709\u4E00\u6761\u65B0\u6D88\u606F";
-  const charId = String(payload.charId ?? payload.metadata?.charId ?? "").trim() || void 0;
+  const display = readPushDisplay(rawPayload);
+  if (!display) return null;
+  const { payload, title, body, charId } = display;
   const rawAvatarUrl = String(
     payload.avatarUrl ?? payload.notification?.icon ?? payload.metadata?.avatarUrl ?? ""
   ).trim();
@@ -20531,6 +20576,11 @@ var createHybridPushTransport = (env, webPush) => ({
     if (token) return sendFcmNotification(env, token, payload);
     const thirdParty = parseThirdPartyPushEndpoint(typeof endpoint === "string" ? endpoint : null);
     if (thirdParty) return sendThirdPartyNotification(thirdParty, subscription, payload);
+    if (isApnsRelayEndpoint(endpoint)) {
+      const content = buildApnsAlertContent(payload);
+      if (!content) return { skipped: true, reason: "silent-payload" };
+      return webPush.sendNotification(subscription, content);
+    }
     return webPush.sendNotification(subscription, payload);
   }
 });

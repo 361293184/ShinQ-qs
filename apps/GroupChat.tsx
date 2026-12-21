@@ -14,6 +14,10 @@ import { useOS } from '../context/OSContext';
 import { DB } from '../utils/db';
 import { Message, GroupProfile, CharacterProfile, MessageType, ChatTheme, BubbleStyle, EmojiCategory, type OSTheme } from '../types';
 import ChatAvatarTimestamp, { AVATAR_TIMESTAMP_HEIGHT, ChatDayDivider } from '../components/chat/ChatAvatarTimestamp';
+import GroupTopicDate from '../components/chat/GroupTopicDate';
+import GroupMiniGames from '../components/chat/GroupMiniGames';
+import { saveGroupGameRecap } from '../utils/groupChat/gameRecap';
+import { getLocalDateKey } from '../utils/localDate';
 import { safeResponseJson } from '../utils/safeApi';
 import Modal from '../components/os/Modal';
 import DialogueVoicePanel from '../components/voice/DialogueVoicePanel';
@@ -41,10 +45,11 @@ import { completeGroupChatWithMcp } from '../utils/groupChat/mcp';
 import { CharacterGroupFilterBar, filterCharactersByGroup, GROUP_FILTER_ALL } from '../components/character/CharacterGroupFilter';
 // 群聊输入区/表情面板已改用共享 ChatInputArea（其表情网格自带 useIncrementalReveal 增量渲染），
 // master 上给旧内联表情抽屉加的增量渲染随旧抽屉一并退役。
-import { UsersThree, Money, GearSix, Image as ImageIcon, ArrowsClockwise, PaintBrush, BellSimpleRinging, Code, Question } from '@phosphor-icons/react';
+import { UsersThree, Money, GearSix, Image as ImageIcon, ArrowsClockwise, PaintBrush, BellSimpleRinging, Code, Question, DiceFive } from '@phosphor-icons/react';
 import ChatHeaderShell from '../components/chat/ChatHeaderShell';
 import ChatInputArea from '../components/chat/ChatInputArea';
 import { useConfirmDialog } from '../hooks/useConfirmDialog';
+import { claimLargeImageRoundNotice, LARGE_IMAGE_ROUND_NOTICE } from '../utils/chatImageBudget';
 import { loadChatInputPreferences, saveChatInputPreferences } from '../utils/chatInputPreferences';
 import ChatInputSettings from '../components/chat/ChatInputSettings';
 import { useChatAutoReply } from '../hooks/useChatAutoReply';
@@ -73,6 +78,7 @@ import {
     GROUP_TOPIC_BUFFER_THRESHOLD,
     GROUP_TOPIC_HOT_ZONE,
     groupTopicPendingCount,
+    groupTopicSummaryText,
     makeGroupTopicBox,
     planGroupTopicBatch,
 } from '../utils/groupChat/topicBoxes';
@@ -187,6 +193,7 @@ const GroupMessageItem = React.memo(({
     timestampPosition = 'below',
     avatarPlacement = 'beside',
     startsTimeSegment = false,
+    startsDay = false,
 }: {
     msg: Message,
     isUser: boolean,
@@ -215,6 +222,7 @@ const GroupMessageItem = React.memo(({
     timestampPosition?: OSTheme['chatTimestampPosition'],
     avatarPlacement?: OSTheme['chatAvatarPlacement'],
     startsTimeSegment?: boolean,
+    startsDay?: boolean,
 }) => {
     const avatar = isUser ? userAvatar : char?.avatar;
     const name = isUser ? '我' : char?.name || '未知成员';
@@ -435,6 +443,10 @@ const GroupMessageItem = React.memo(({
                         </div>
                     );
                 }
+                if (msg.metadata?.groupGameRecap) return <div className="max-w-full space-y-2">
+                    <HtmlCard html={html} />
+                    <p className="whitespace-pre-wrap break-words rounded-xl bg-white px-3 py-2 text-xs leading-relaxed text-slate-700">{msg.content}</p>
+                </div>;
                 return <HtmlCard html={html} />;
             }
             default:
@@ -481,11 +493,12 @@ const GroupMessageItem = React.memo(({
 
     return (
         <>
-            {showAvatarTime && startsTimeSegment && <ChatDayDivider timestamp={msg.timestamp} />}
+            {startsDay && timestampPosition !== 'top_center' && showTimestamp !== 'never' &&
+                <ChatDayDivider timestamp={msg.timestamp} visibleByDefault hover={showTimestamp === 'hover'} />}
             {showTopTimeDivider && (
                 <div className={`sully-chat-time-divider flex justify-center w-full px-3 mt-1.5 mb-3 select-none ${showTimestamp === 'hover' ? 'opacity-0 hover:opacity-100 transition-opacity' : ''}`}>
                     <span className={`sully-chat-timestamp text-[11px] leading-tight font-normal whitespace-nowrap ${isWechatTopCapsule ? 'bg-black/[0.05] text-[#7f7f7f] px-2.5 py-[3px] rounded-[4px]' : 'text-slate-400 px-2 py-0.5 rounded-md'}`}>
-                        {formatChatTimeDivider(msg.timestamp)}
+                        {startsDay ? `${getLocalDateKey(new Date(msg.timestamp))} ${timeStr}` : formatChatTimeDivider(msg.timestamp)}
                     </span>
                 </div>
             )}
@@ -548,7 +561,7 @@ const GroupMessageItem = React.memo(({
                     {!isUser && isFirstInGroup && (
                         <span className="sully-chat-message-sender text-[10px] text-slate-400 ml-1 mb-1">{name}</span>
                     )}
-                    <div className={selectionMode ? 'pointer-events-none' : ''}>
+                    <div className={`${msg.metadata?.groupGameRecap ? 'max-w-full min-w-0' : ''} ${selectionMode ? 'pointer-events-none' : ''}`}>
                         <ChatCardSurface message={msg}>{renderContent()}</ChatCardSurface>
                     </div>
                     {showBelowTimestamp && (
@@ -577,6 +590,8 @@ const GroupChat: React.FC = () => {
     const reducedBlur = useReducedBlur();
     const [view, setView] = useState<'list' | 'chat'>('list');
     const [activeGroup, setActiveGroup] = useState<GroupProfile | null>(null);
+    const currentGroupId = useRef<string | undefined>(undefined);
+    currentGroupId.current = view === 'chat' ? activeGroup?.id : undefined;
     useAppShortcut(ShortcutAppID.GroupChat, intent => {
         const target = groups.find(group => group.id === intent.resourceId);
         setActiveGroup(target || null); setView(target ? 'chat' : 'list');
@@ -638,7 +653,7 @@ const GroupChat: React.FC = () => {
     // UI State — 面板状态对齐私聊 ChatInputArea 的 showPanel 约定
     const [showPanel, setShowPanel] = useState<'none' | 'actions' | 'emojis' | 'chars'>('none');
     const [activeEmojiCategory, setActiveEmojiCategory] = useState('default');
-    const [modalType, setModalType] = useState<'none' | 'create' | 'settings' | 'transfer' | 'member_select' | 'message-options' | 'edit-message' | 'packet-detail' | 'chrome-css' | 'chrome-sound' | 'html-prompt' | 'help'>('none');
+    const [modalType, setModalType] = useState<'none' | 'create' | 'settings' | 'transfer' | 'member_select' | 'message-options' | 'edit-message' | 'packet-detail' | 'chrome-css' | 'chrome-sound' | 'html-prompt' | 'help' | 'games'>('none');
     const [tempHtmlPrompt, setTempHtmlPrompt] = useState('');
     const [selectedMessage, setSelectedMessage] = useState<Message | null>(null);
     const [replyTarget, setReplyTarget] = useState<Message | null>(null);
@@ -799,8 +814,10 @@ const GroupChat: React.FC = () => {
     // 导致发送后"加载历史消息"按钮的计数失真（甚至消失）
     const refreshMessages = async (groupId: string) => {
         const { messages: msgs, totalCount } = await DB.getRecentGroupMessagesWithCount(groupId, visibleCount);
-        setMessages(msgs);
-        setTotalMsgCount(totalCount);
+        if (currentGroupId.current === groupId) {
+            setMessages(msgs);
+            setTotalMsgCount(totalCount);
+        }
         return msgs;
     };
 
@@ -1113,7 +1130,10 @@ const GroupChat: React.FC = () => {
             const base64 = original ? (await putImageBlobDeduped(file)).token : await processImage(file, { maxWidth: 600, quality: 0.7, forceJpeg: true });
             // 群聊图消息存令牌，二进制单独躺在 blob_assets 里（省掉 base64 那 ~33% 的膨胀）。
             // 同一张图之前存过就复用它的令牌；转不动时原样还回这条 data URL，图不会丢。
-            await handleSendMessage(await migrateDataUrlToRef(base64), 'image');
+            const content = await migrateDataUrlToRef(base64);
+            await handleSendMessage(content, 'image');
+            // 不 await 弹窗：等用户点掉期间不该一直挂着发送暂停。
+            if (await claimLargeImageRoundNotice([...messages, { role: 'user', type: 'image', content }])) void requestConfirm(LARGE_IMAGE_ROUND_NOTICE);
         } catch (err) {
             addToast('图片发送失败', 'error');
         } finally {
@@ -1513,7 +1533,7 @@ ${memberTimeline || '(暂无互动记录)'}
                 charId: memberId,
                 role: 'system',
                 type: 'group_topic_card',
-                content: `[群聊公共话题盒：${groupForArchive.name}｜${box.title}]\n${box.summary}`,
+                content: `[群聊公共话题盒：${groupForArchive.name}｜${box.title}]\n${groupTopicSummaryText(box)}`,
                 metadata: { groupTopicBox: { ...box, groupName: groupForArchive.name } },
             })));
             // 话题盒卡片是直接写进成员私聊历史的，也就是 fire_pack 转写的直接来源
@@ -1554,7 +1574,7 @@ ${memberTimeline || '(暂无互动记录)'}
             const msgs = await DB.getMessagesByCharId(memberId, true);
             const cards = msgs.filter(m => m.type === 'group_topic_card' && m.metadata?.groupTopicBox?.id === boxId);
             await Promise.all(cards.map(async card => {
-                await DB.updateMessage(card.id, `[群聊公共话题盒：${activeGroup.name}｜${edited.title}]\n${edited.summary}`);
+                await DB.updateMessage(card.id, `[群聊公共话题盒：${activeGroup.name}｜${edited.title}]\n${groupTopicSummaryText(edited)}`);
                 await DB.updateMessageMetadata(card.id, prev => ({ ...(prev || {}), groupTopicBox: { ...edited, groupName: activeGroup.name } }));
             }));
         }));
@@ -1962,7 +1982,8 @@ ${memberTimeline || '(暂无互动记录)'}
                 }
                 : { backgroundImage: 'none' };
     const groupFineTuneCss = buildChatFineTuneCss(osTheme);
-    const timeSegmentStarts = computeTimeSegmentStarts(displayMessages, osTheme.chatTimestampPosition === 'below_avatar');
+    const dayStarts = computeTimeSegmentStarts(displayMessages, true);
+    const timeSegmentStarts = osTheme.chatTimestampPosition === 'top_center' ? computeTimeSegmentStarts(displayMessages) : dayStarts;
     const finalGroupRootClass = acnh
         ? 'h-full w-full flex flex-col overflow-hidden font-sans relative transition-[background-color] duration-500'
         : groupChatRootClass;
@@ -2095,9 +2116,9 @@ ${memberTimeline || '(暂无互动记录)'}
                     const sameSpeaker = (other: Message | null) => !!other
                         && other.role === m.role
                         && other.charId === m.charId;
-                    const isFirstInGroup = !sameSpeaker(prevMessage)
+                    const isFirstInGroup = dayStarts[i] || !sameSpeaker(prevMessage)
                         || Math.abs(m.timestamp - prevMessage!.timestamp) > messageGroupGapMs;
-                    const isLastInGroup = !sameSpeaker(nextMessage)
+                    const isLastInGroup = dayStarts[i + 1] || !sameSpeaker(nextMessage)
                         || Math.abs(nextMessage!.timestamp - m.timestamp) > messageGroupGapMs;
                     const memberTheme = memberBubbleThemes.get(m.charId);
 
@@ -2128,7 +2149,8 @@ ${memberTimeline || '(暂无互动记录)'}
                             showTimestamp={osTheme.chatShowTimestamp}
                             timestampPosition={osTheme.chatTimestampPosition}
                             avatarPlacement={osTheme.chatAvatarPlacement}
-                            startsTimeSegment={timeSegmentStarts[i]}
+                            startsDay={dayStarts[i]}
+                            startsTimeSegment={timeSegmentStarts[i] || dayStarts[i]}
                         />
                     );
                 })}
@@ -2189,7 +2211,7 @@ ${memberTimeline || '(暂无互动记录)'}
                 chromeStyle={osTheme.chatChromeStyle}
                 acnh={acnh}
                 actionsContent={
-                    <div role="group" aria-label="群聊功能面板" className="p-6 grid grid-cols-4 gap-8">
+                    <div role="group" aria-label="群聊功能面板" className="p-4 grid grid-cols-4 gap-x-2 gap-y-5">
                         <button onClick={() => fileInputRef.current?.click()} className="flex flex-col items-center gap-2 active:scale-95 transition-transform text-slate-600">
                             <div className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-sm border bg-pink-50 text-pink-400 border-pink-100">
                                 <ImageIcon className="w-6 h-6" weight="bold" />
@@ -2203,6 +2225,11 @@ ${memberTimeline || '(暂无互动记录)'}
                                 <Money className="w-6 h-6" weight="bold" />
                             </div>
                             <span className="text-xs font-bold">红包</span>
+                        </button>
+
+                        <button onClick={() => { setModalType('games'); setShowPanel('none'); trackEvent('打开群小游戏'); }} className="flex flex-col items-center gap-2 active:scale-95 transition-transform text-slate-600">
+                            <span className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-sm border bg-amber-50 text-amber-700 border-amber-100"><DiceFive className="w-6 h-6" weight="bold" /></span>
+                            <span className="text-xs font-bold">小游戏</span>
                         </button>
 
                         <button onClick={openGroupSettings} className="flex flex-col items-center gap-2 active:scale-95 transition-transform text-slate-600">
@@ -2267,6 +2294,13 @@ ${memberTimeline || '(暂无互动记录)'}
             {previewImage && <ImageViewer value={previewImage} fallback={previewImage} onClose={() => setPreviewImage(null)} />}
 
             {/* --- Modals --- */}
+            {modalType === 'games' && activeGroup && <GroupMiniGames key={activeGroup.id} group={activeGroup}
+                characters={characters} user={userProfile} apiConfig={apiConfig} onClose={() => setModalType('none')}
+                onPublish={async (recap, roundId) => {
+                    await saveGroupGameRecap(activeGroup.id, roundId, recap);
+                    markGroupMembersDirty(activeGroup.members);
+                    await refreshMessages(activeGroup.id);
+                }} />}
 
             {/* Group Settings Modal */}
             <Modal isOpen={modalType === 'settings'} title="群组设置" onClose={() => setModalType('none')} footer={<button onClick={handleUpdateGroupInfo} className="w-full py-3 bg-violet-500 text-white font-bold rounded-2xl shadow-lg shadow-violet-200">保存修改</button>}>
@@ -2435,7 +2469,8 @@ ${memberTimeline || '(暂无互动记录)'}
                                                     <div className="w-8 h-8 rounded-xl bg-violet-50 flex items-center justify-center shrink-0">💬</div>
                                                     <div className="flex-1 min-w-0">
                                                         <div className="text-xs font-bold text-slate-700">{box.title}</div>
-                                                        <div className="text-[9px] text-slate-400 mt-0.5">归档 {box.messageCount} 条 · {new Date(box.createdAt).toLocaleDateString('zh-CN')}</div>
+                                                        <GroupTopicDate box={box} />
+                                                        <div className="text-[9px] text-slate-400 mt-0.5">{box.messageCount} 条原文 · 归档于 {new Date(box.createdAt).toLocaleDateString('zh-CN')}</div>
                                                     </div>
                                                 </div>
                                                 <p className="mt-2.5 text-[11px] leading-5 text-slate-600 whitespace-pre-wrap">{box.summary}</p>

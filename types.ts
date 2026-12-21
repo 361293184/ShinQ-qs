@@ -163,6 +163,39 @@ export interface JournalAppearance {
   customCss?: string;
 }
 
+/** 默认桌面坐标网格里的一个条目。id 是 App 的 AppID 值，或 `widget:` 开头的组件 id；坐标是左上角格子，0 起。 */
+export interface LauncherLayoutItem {
+  id: string;
+  page: number;
+  col: number;
+  row: number;
+  /** 只对组件有意义：这个实例在这个方向上选的宽 / 高（格数）。不写就是该组件在该方向的默认尺寸。 */
+  w?: number;
+  h?: number;
+}
+
+/** 一个桌面组件实例的设置。在 OSTheme.launcherWidgetInstances 里以布局条目 id 为键。 */
+export interface LauncherWidgetInstance {
+  config?: Record<string, string>;
+}
+
+/** 用户自带的模板组件：一段不含脚本的 HTML + CSS，用占位符取数据。 */
+export interface LauncherCustomWidget {
+  id: string;
+  name: string;
+  /** 可选尺寸，写成「宽x高」（如 "2x2"），第一个是默认尺寸。 */
+  sizes: string[];
+  html: string;
+  css: string;
+  /** 点击组件后打开的 App id；不填则点击不打开任何 App。 */
+  open?: string;
+}
+
+/** 默认桌面一个方向（竖屏 / 横屏）的整套摆放。读写规则见 utils/launcherLayout.ts。 */
+export interface LauncherLayout {
+  items: LauncherLayoutItem[];
+}
+
 export interface OSTheme {
   /** 时光契约 App 与桌面月历共用；缺省兼容旧 schedule_app_theme。 */
   scheduleAppTheme?: 'system' | 'cyber' | 'soft' | 'minimal';
@@ -207,9 +240,19 @@ export interface OSTheme {
   launcherAppOrder?: string[];
   launcherDockOrder?: string[];
   launcherPinwheelOrder?: Array<'music' | 'appsA' | 'appsB' | 'image'>;
+  /** 默认桌面按方向保存的坐标网格布局（App 与组件，不含 Dock）；某个方向没存过时由上面几项旧字段实时推出，见 utils/launcherLayout.ts。 */
+  launcherLayouts?: { portrait?: LauncherLayout; landscape?: LauncherLayout };
   /** 默认桌面组件可见性；旧存档未设置时保持显示。随主题备份。 */
   launcherMusicVisible?: boolean;
   launcherImageVisible?: boolean;
+  /** 默认桌面组件实例的设置，键是布局条目 id（`widget:<kind>` 或 `widget:<kind>#<后缀>`）；带 `#` 的键同时表示这个实例在桌面上。 */
+  launcherWidgetInstances?: Record<string, LauncherWidgetInstance>;
+  /** 从桌面移除的默认组件 id（音乐和方图仍用上面两个开关）；布局里的坐标保留，加回时回到原位。 */
+  launcherRemovedWidgets?: string[];
+  /** 用户自带的模板组件定义，种类 id 为 `custom:<模板 id>`。 */
+  launcherCustomWidgets?: LauncherCustomWidget[];
+  /** 默认桌面组件的自定义 CSS，选择器限定在 .sully-widget 作用域内，见 utils/launcherWidgetCss.ts。 */
+  launcherWidgetCss?: string;
   /** 自定义透明图标是否保留原始轮廓并移除系统圆角底框。默认 false。 */
   preserveCustomIconOutlines?: boolean;
   /** 默认皮肤桌面「正在播放」音乐卡片改用浅色系样式（新安装默认 true）。 */
@@ -277,6 +320,8 @@ export interface OSTheme {
   chatSound?: { src: string; volume?: number };
   /** 隐藏顶栏的情绪 buff 栏。 */
   chatHideHeaderBuffs?: boolean;
+  /** 隐藏云端即时对话气泡下方的「调用了工具」胶囊。 */
+  chatHideToolTrace?: boolean;
 }
 
 /** 聊天细节微调字段（外观 App「聊天细节微调」区块），可整组按角色覆盖。
@@ -512,9 +557,10 @@ export interface ActiveMsg2GlobalConfig {
   /** 中转令牌，在 SullyOS 的 Discord 群里用 /中转令牌 领取。绑着 Discord 账号，只存在本机，不随默认备份导出 */
   relayToken?: string;
   /**
-   * 一键部署时生成的 AMSG_MASTER_KEY（worker 侧用它加密任务内容）。
-   * 存在这里只为「重装时沿用同一把」——它一换，之前加密进 D1 的任务就全解不开了，
-   * 而 worker 里的值读不回来。手动部署的用户这里是空的，属正常。
+   * Worker 上 AMSG_MASTER_KEY 的本机副本（worker 侧用它加密任务内容）。
+   * 一键部署自动存；手动部署的用户在「后台连接」的「主密钥」一栏自己填，不填也能连接。
+   * 存在这里只为连接码带给新设备、重装时沿用同一把——它一换，之前加密进 D1 的任务就全解不开了，
+   * 而 worker 里的值读不回来。
    */
   masterKey?: string;
   /** 上次「连接」（在 worker 端建表）成功的时间 */
@@ -3783,6 +3829,8 @@ export interface GroupTopicBox {
     summary: string;
     sourceStartMessageId: number;
     sourceEndMessageId: number;
+    /** 原消息在归档设备上的日历日期（单日或起止范围）。 */
+    sourceDateRange?: string;
     messageCount: number;
     participants: string[];
     /** 成盒当时收到私聊卡片的成员；成员之后退群，编辑/删除仍能同步其旧卡片。 */
@@ -4565,6 +4613,8 @@ export interface FullBackupData {
         userProfile?: SocialAppProfile;
         userId?: string;
         userBg?: string;
+        /** Spark 帖子保留设置（utils/sparkRetention.ts），没有这一项的旧备份恢复后按库里有没有帖子重新定默认值 */
+        retention?: { maxPosts: number; keepDays: number };
     };
     
     mediaAssets?: {
