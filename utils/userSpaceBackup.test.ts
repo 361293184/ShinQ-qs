@@ -17,6 +17,7 @@ import { DATE_STYLE_PRESETS } from './dateStylePresets';
 import { outingWriter } from './companion/archive';
 import { isVisibleChatMessage } from './chatMessageVisibility';
 import { pickVoiceHydrationTargets } from './chatPerfHelpers';
+import { getBackupReminderState, markBackupDone, setBackupReminderIntervalDays, shouldShowBackupReminder } from './backupReminder';
 
 beforeEach(async () => {
     localStorage.clear();
@@ -24,6 +25,42 @@ beforeEach(async () => {
     for (const id of ['default', 'u_backup']) {
         const db = await openSpaceDB(id);
         await commitSpaceRows(db, Object.fromEntries(Array.from(db.objectStoreNames).filter(n => n !== 'blob_assets').map(n => [n, []])), true);
+    }
+});
+
+it('恢复多用户 ZIP 保留打包之后完成的备份时间，并恢复包内的提醒频率', async () => {
+    const now = Date.now();
+    const stale = now - 10 * 86400000;
+    markBackupDone(stale);
+    setBackupReminderIntervalDays(1);
+    const reader = await openBackupZip(await exportUserSpaces('full', 'all'));
+    try {
+        markBackupDone(now);
+        setBackupReminderIntervalDays(7);
+        await importUserSpaces(reader);
+        expect(getBackupReminderState()).toMatchObject({ intervalDays: 1, lastBackupAt: now });
+        expect(shouldShowBackupReminder(now)).toBe(false);
+    } finally { await reader.close(); }
+});
+
+it('旧 WebView 的整合备份可以中途取消、重新导出并还原角色', async () => {
+    const controller = new AbortController();
+    Object.defineProperty(controller.signal, 'throwIfAborted', { value: undefined });
+    const db = await openSpaceDB('default');
+    const character = { id: 'mobile-backup', name: '旧手机角色' };
+    await commitSpaceRows(db, { characters: [character] });
+    const reason = new Error('用户中途取消');
+    await expect(exportUserSpaces('full', 'current', () => controller.abort(reason), false, undefined, controller.signal)).rejects.toBe(reason);
+    const retry = new AbortController();
+    Object.defineProperty(retry.signal, 'throwIfAborted', { value: undefined });
+    const reader = await openBackupZip(await exportUserSpaces('full', 'current', undefined, false, undefined, retry.signal));
+    try {
+        await commitSpaceRows(db, { characters: [] }, true);
+        expect(await readSpaceStore(db, 'characters')).toEqual([]);
+        await importUserSpaces(reader);
+        expect(await readSpaceStore(db, 'characters')).toContainEqual(expect.objectContaining(character));
+    } finally {
+        await reader.close();
     }
 });
 

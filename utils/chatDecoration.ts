@@ -11,12 +11,14 @@ import {resolveActiveSound,stripWhiteboxSoundDirective,decodeSoundShare,parseWhi
 import {resolveAcidOrbitCss} from './acidOrbitCompatibility';
 import {resolveRefToDataUrl,blobToDataUrl,migrateDataUrlToRef,migrateChatThemeBlobRefs} from './blobRef';
 import {extractShareFromPng,isPng,pngHasShare,SHARE_KINDS} from './pngShare';
-import {decorationSelection} from './decorationPriority';
+import {decorationSelection,editedWhiteboxBackground} from './decorationPriority';
+import {decorationCategories} from './beautyCategories';
 import {embeddedWhiteboxParts, followedWhiteboxCss, mergeWhiteboxSelection, withdrawWhiteboxParts, type WhiteboxPart} from './whiteboxParts';
 import {mergeAvatarFrameCss} from './avatarFrameTarget';
 import {replaceWorkshopCss,workshopBlock} from './decorationWorkshop';
 
 // Explicit allowlist: presets never carry API keys, character prompts, history or system settings.
+export const MAX_DECORATION_CSS_LENGTH = 8 * 1024 * 1024;
 export const LAYOUT_DEFAULTS = {
  chatAvatarMode:'grouped',chatEmojiSize:'small',chatAvatarShape:'circle',chatAvatarSize:'medium',chatAvatarVisibility:'both',chatAvatarPlacement:'beside',chatAvatarAlign:'bottom',chatAvatarOffsetY:0,
  chatBubbleFontSize:0,chatBubbleLineHeight:0,chatBubbleIndent:0,chatSnapToEdge:false,chatModuleAlign:'center',
@@ -82,7 +84,7 @@ export function validateDecoration(value:unknown):DecorationPreset{
  if(p.bubbles!==undefined)result.parts.bubbles=validateBubble(p.bubbles);
  if(p.background!==undefined){if(!record(p.background)||!['plain','grid','paper','mesh'].includes(p.background.style))throw Error('背景格式无效');result.parts.background={image:p.background.image===null||p.background.image===''?null:resource(p.background.image),style:p.background.style};}
  if(p.sound!==undefined){if(p.sound===null||(record(p.sound)&&p.sound.src===''))result.parts.sound=null;else{if(!record(p.sound)||typeof p.sound.src!=='string')throw Error('提示音格式无效');const src=p.sound.src;if(src!=='none'&&!Object.prototype.hasOwnProperty.call(BUILTIN_SOUNDS,src))resource(src);if(p.sound.volume!==undefined&&(typeof p.sound.volume!=='number'||p.sound.volume<0||p.sound.volume>1))throw Error('音量无效');result.parts.sound={src,volume:p.sound.volume??.6};}}
- if(p.css!==undefined){if(typeof p.css!=='string'||p.css.length>8*1024*1024||/<\/?(?:script|html|iframe)\b/i.test(p.css))throw Error('CSS 内容无效');result.parts.css=resolveAcidOrbitCss(p.css);}
+ if(p.css!==undefined){if(typeof p.css!=='string'||p.css.length>MAX_DECORATION_CSS_LENGTH||/<\/?(?:script|html|iframe)\b/i.test(p.css))throw Error('CSS 内容无效');result.parts.css=resolveAcidOrbitCss(p.css);}
  if(!Object.keys(result.parts).length)throw Error('预设中没有可用的装扮内容');
  return result;
 }
@@ -189,6 +191,18 @@ export async function decorationPatches(preset:DecorationPreset,parts:Decoration
   else{character.chromeCustomCss=stripWhiteboxSoundDirective(appliedCss);if(!scopedOnly)character.chatDecorationCssIsolated=true;character.chatSoundBound=false;character.chatSound=keep||{src:'none'};}
  }
  if(parts.includes('sound')&&p.sound!==undefined){const sound=p.sound||{src:'none'};if(scope==='global'){theme.chatSound=sound;theme.chatChromeCustomCss=stripWhiteboxSoundDirective(theme.chatChromeCustomCss??base.chatChromeCustomCss??'');}else{character.chatSound=sound;character.chatSoundBound=false;character.chromeCustomCss=stripWhiteboxSoundDirective(character.chromeCustomCss??char.chromeCustomCss??'');}}
+ // Capture only the wallpaper supplied by this outfit, including localized image references.
+ // An independently selected background can then be removed after the outfit leaves the library.
+ if(decorationCategories({...preset,parts:p}).includes('whitebox')){
+  const hasImage=selected.includes('background');
+  const ownsPaint=incomingCss && embeddedWhiteboxParts(incomingCss).has('background');
+  if(hasImage || ownsPaint){
+   const target=scope==='character'?character:theme;
+   const css=scope==='character'?character.chromeCustomCss:theme.chatChromeCustomCss;
+   target.chatWhiteboxBackground={image:target.chatBackground||'',style:hasImage?p.background!.style||'plain':'plain',
+    css:ownsPaint?followedWhiteboxCss(css||'',['background']):undefined};
+  }
+ }
  return scope==='character'
   ? {character:decorationSelection(char,character,scope,selected,incomingCss) as Partial<CharacterProfile>,theme,bubble}
   : {character,theme:decorationSelection(base,theme,scope,selected,incomingCss) as Partial<OSTheme>,bubble};
@@ -199,5 +213,6 @@ export function decorationCssPatch(value:string,scope:'character'|'global',char:
  const old=parseWhiteboxSound(scope==='global'?theme.chatChromeCustomCss:char.chromeCustomCss);
  const preserve=old&&!parseWhiteboxSound(value);
  const patch=scope==='global'?{chatChromeCustomCss:value,...(preserve?{chatSound:old}:{})}:{chromeCustomCss:value,...(preserve?{chatSound:old,chatSoundBound:false}:{}),...(reset?{chatDecorationCssIsolated:false}:{})};
- return decorationSelection(scope==='global'?theme:char,patch,scope,[],value);
+ const previous=scope==='global'?theme:char;
+ return decorationSelection(previous,{...patch,...editedWhiteboxBackground(previous,scope,value,reset)},scope,[],value);
 }

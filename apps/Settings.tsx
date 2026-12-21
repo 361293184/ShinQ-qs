@@ -28,14 +28,11 @@ import ModelPicker from '../components/settings/ModelPicker';
 import { buildModelPickerView } from '../utils/modelPickerView';
 
 import { useFirstUseGuideStep } from '../utils/firstUseGuide';
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback, useSyncExternalStore } from 'react';
 import { useOS } from '../context/OSContext';
 import { Capacitor } from '@capacitor/core';
-import { Filesystem, Directory } from '@capacitor/filesystem';
-import { Share } from '@capacitor/share';
 import { extractContent, safeResponseJson } from '../utils/safeApi';
 import { extractModelIds, normalizeModelIds } from '../utils/modelList';
-import { EXPORT_CHUNK_SIZE, sliceRanges } from '../utils/backupExport';
 import { shareOrDownloadBlob } from '../utils/shareExport';
 import { releaseBackupBlob, retainBrowserBackupDownload } from '../utils/backupArchive';
 import { isAnalyticsConfigured, isAnalyticsEnabled, setAnalyticsEnabled, trackEvent } from '../utils/analytics';
@@ -102,7 +99,7 @@ import AppLockSettingsSection from '../components/settings/AppLockSettingsSectio
 import WebCacheControl from '../components/settings/WebCacheControl';
 import McpConnectionConsole from '../components/settings/McpConnectionConsole';
 import { DB } from '../utils/db';
-import { getBackupReminderState, markBackupDone, setBackupReminderIntervalDays, daysSinceLastBackup, BACKUP_REMINDER_MIN_DAYS, BACKUP_REMINDER_MAX_DAYS } from '../utils/backupReminder';
+import { getBackupReminderState, markBackupDone, setBackupReminderIntervalDays, subscribeToBackupDone, daysSinceLastBackup, BACKUP_REMINDER_MIN_DAYS, BACKUP_REMINDER_MAX_DAYS } from '../utils/backupReminder';
 import {
     createAvatarModelBackup,
     getAvatarModelBackupInventory,
@@ -822,7 +819,7 @@ const Settings: React.FC = () => {
 
   // 「该备份啦」提醒频率（1~30 天）。改动即落 localStorage（backupReminder 模块自管持久化）。
   const [backupReminderDays, setBackupReminderDays] = useState<number>(() => getBackupReminderState().intervalDays);
-  const backupDaysAgo = daysSinceLastBackup();
+  const backupDaysAgo = useSyncExternalStore(subscribeToBackupDone, daysSinceLastBackup, daysSinceLastBackup);
   const hasJournalAppearanceOverride = Boolean(
     theme.journalAppearance
     && ((theme.journalAppearance.preset || 'original') !== 'original'
@@ -1231,13 +1228,7 @@ const Settings: React.FC = () => {
   // 用 ref 跟住当前的 object URL，关弹窗 / 重新导出 / 卸载时都能 revoke 到最新那个，
   // 不受 state 闭包过期影响。
   const downloadUrlRef = useRef<string>('');
-  // 这次导出还没记过备份时间：分享成功和点手动下载链接都从这里取，同一次导出只记一次。
-  const backupRecordPendingRef = useRef(false);
-  const recordBackupOnce = useCallback(() => {
-      if (!backupRecordPendingRef.current) return;
-      backupRecordPendingRef.current = false;
-      markBackupDone();
-  }, []);
+  const recordManualBackupRef = useRef<(() => void) | null>(null);
   const revokeDownloadUrl = useCallback(() => {
       if (downloadUrlRef.current) {
           URL.revokeObjectURL(downloadUrlRef.current);
@@ -2423,81 +2414,34 @@ const Settings: React.FC = () => {
               backupClockStart.current = 0;
               setExportController(null);
           }
-          backupRecordPendingRef.current = true;
-          
-          if (Capacitor.isNativePlatform()) {
-              // 手机端分片写盘：整包一次性 readAsDataURL 会把几十~上百 MB 的 base64
-              // 一股脑塞进内存，WebView 容易 OOM 闪退。改成按 3MiB 切片，每片转成纯
-              // base64 再 appendFile 追加。先写临时文件，全部写完才改名+分享；中途任何
-              // 一步失败都删掉残片，避免留下一个看着像成功、其实损坏的 .zip。
-              const fileName = `Sully_Backup_${mode}${compatSuffix}_${Date.now()}.zip`;
-              const tempName = `${fileName}.part`;
+          // Bind completion to this particular ZIP, including its manual download link.
+          let recorded = false;
+          const recordBackupOnce = () => {
+              if (recorded) return;
+              recorded = true;
+              markBackupDone();
+          };
 
-              // 读一个 Blob 分片为纯 base64（去掉 data:...;base64, 前缀）。
-              const sliceToBase64 = (slice: Blob): Promise<string> => new Promise((resolve, reject) => {
-                  const reader = new FileReader();
-                  reader.onloadend = () => {
-                      const result = String(reader.result);
-                      const comma = result.indexOf(',');
-                      resolve(comma >= 0 ? result.slice(comma + 1) : result);
-                  };
-                  reader.onerror = () => reject(reader.error || new Error('读取备份分片失败'));
-                  reader.onabort = () => reject(new Error('读取备份分片被中断'));
-                  reader.readAsDataURL(slice);
-              });
-
-              try {
-                  const ranges = sliceRanges(blob.size, EXPORT_CHUNK_SIZE);
-                  for (let i = 0; i < ranges.length; i++) {
-                      const [start, end] = ranges[i];
-                      const base64 = await sliceToBase64(blob.slice(start, end));
-                      if (i === 0) {
-                          await Filesystem.writeFile({ path: tempName, data: base64, directory: Directory.Cache });
-                      } else {
-                          await Filesystem.appendFile({ path: tempName, data: base64, directory: Directory.Cache });
-                      }
-                  }
-                  // 全部分片写盘成功，才把临时文件改名为正式名并分享。
-                  await Filesystem.rename({ from: tempName, to: fileName, directory: Directory.Cache });
-                  const uriResult = await Filesystem.getUri({ directory: Directory.Cache, path: fileName });
-                  await Share.share({ title: `Sully Backup`, files: [uriResult.uri] });
-              } catch (e) {
-                  console.error("Native write failed", e);
-                  // 尽力清掉写了一半的残片，别留下损坏文件。
-                  try { await Filesystem.deleteFile({ path: tempName, directory: Directory.Cache }); } catch { /* ignore */ }
-                  trackEvent('保存备份文件到手机失败', { mode });
-                  addToast("保存文件失败", "error");
-              }
-          } else {
-              // Web Download
-              // 上一次导出的 object URL 先 revoke 掉，否则它会一直占着整包内存直到刷新页面。
+          const fileName = `Sully_Backup_${mode}${compatSuffix}_${new Date().toISOString().slice(0, 10)}.zip`;
+          if (!Capacitor.isNativePlatform()) {
+              // 网页额外保留一条手动下载链接，作为浏览器禁用文件分享/自动下载时的最终救援。
               if (downloadUrlRef.current) URL.revokeObjectURL(downloadUrlRef.current);
               const url = URL.createObjectURL(blob);
               retainBrowserBackupDownload(blob);
               downloadUrlRef.current = url;
+              recordManualBackupRef.current = recordBackupOnce;
               setDownloadUrl(url);
-              const fileName = 'Sully_Backup_' + mode + compatSuffix + '_' + new Date().toISOString().slice(0,10) + '.zip';
               setDownloadFileName(fileName);
               setShowExportModal(true);
-
-              // Auto click
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = fileName;
-              document.body.appendChild(a);
-              a.click();
-              document.body.removeChild(a);
           }
-          const result = await shareOrDownloadBlob({
-              blob,
-              fileName: `Sully_Backup_${mode}${compatSuffix}_${new Date().toISOString().slice(0, 10)}.zip`,
-              shareTitle: 'Sully Backup',
-              nativeChunked: true,
-          });
-          if (Capacitor.isNativePlatform() && result !== 'downloaded') await releaseBackupBlob(blob);
-          if (result === 'cancelled') return;
-          // 分享面板和浏览器下载都无从得知用户是否真的存下了文件，交出文件就算备份过。
-          recordBackupOnce();
+          try {
+              const result = await shareOrDownloadBlob({
+                  blob, fileName, shareTitle: 'Sully Backup', nativeChunked: true, systemBackup: true,
+              });
+              if (result !== 'cancelled') recordBackupOnce();
+          } finally {
+              if (Capacitor.isNativePlatform()) await releaseBackupBlob(blob).catch(error => console.warn('[backup] 临时文件清理失败', error));
+          }
       } catch (e: any) {
           if (e?.name === 'AbortError') { addToast('已取消导出', 'info'); return; }
           // 只报导出档位，错误文案是动态串不能进属性
@@ -2581,54 +2525,16 @@ const Settings: React.FC = () => {
 
   const deliverStandaloneBackup = async (blob: Blob, fileName: string, shareTitle: string) => {
       setExportMissingAssets([]);
-      backupRecordPendingRef.current = false; // 模型备份不算系统备份
-      if (Capacitor.isNativePlatform()) {
-          const tempName = `${fileName}.part`;
-          const sliceToBase64 = (slice: Blob): Promise<string> => new Promise((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onloadend = () => {
-                  const result = String(reader.result);
-                  const comma = result.indexOf(',');
-                  resolve(comma >= 0 ? result.slice(comma + 1) : result);
-              };
-              reader.onerror = () => reject(reader.error || new Error('读取模型备份分片失败'));
-              reader.onabort = () => reject(new Error('读取模型备份分片被中断'));
-              reader.readAsDataURL(slice);
-          });
-
-          try {
-              const ranges = sliceRanges(blob.size, EXPORT_CHUNK_SIZE);
-              for (let index = 0; index < ranges.length; index++) {
-                  const [start, end] = ranges[index];
-                  const base64 = await sliceToBase64(blob.slice(start, end));
-                  if (index === 0) {
-                      await Filesystem.writeFile({ path: tempName, data: base64, directory: Directory.Cache });
-                  } else {
-                      await Filesystem.appendFile({ path: tempName, data: base64, directory: Directory.Cache });
-                  }
-              }
-              await Filesystem.rename({ from: tempName, to: fileName, directory: Directory.Cache });
-              const uriResult = await Filesystem.getUri({ directory: Directory.Cache, path: fileName });
-              await Share.share({ title: shareTitle, files: [uriResult.uri] });
-          } catch (error) {
-              try { await Filesystem.deleteFile({ path: tempName, directory: Directory.Cache }); } catch { /* ignore */ }
-              throw error;
-          }
-          return;
+      recordManualBackupRef.current = null; // 模型备份不算系统备份
+      if (!Capacitor.isNativePlatform()) {
+          if (downloadUrlRef.current) URL.revokeObjectURL(downloadUrlRef.current);
+          const url = URL.createObjectURL(blob);
+          downloadUrlRef.current = url;
+          setDownloadUrl(url);
+          setDownloadFileName(fileName);
+          setShowExportModal(true);
       }
-
-      if (downloadUrlRef.current) URL.revokeObjectURL(downloadUrlRef.current);
-      const url = URL.createObjectURL(blob);
-      downloadUrlRef.current = url;
-      setDownloadUrl(url);
-      setDownloadFileName(fileName);
-      setShowExportModal(true);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = fileName;
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
+      await shareOrDownloadBlob({ blob, fileName, shareTitle, nativeChunked: true });
   };
 
   const handleAvatarModelExport = async () => {
@@ -5234,7 +5140,7 @@ const Settings: React.FC = () => {
               <p className="text-sm font-bold text-slate-700">备份文件已生成！</p>
               <div className="text-left"><BackupMissingAssetsNotice items={exportMissingAssets} /></div>
               <p className="text-xs text-slate-500">{IS_IOS_PACKAGE ? '如果没有自动保存，请点击下方链接。' : '如果浏览器没有自动下载，请点击下方链接。'}</p>
-              {downloadUrl && <a href={downloadUrl} download={downloadFileName} onClick={recordBackupOnce} className="text-primary text-sm underline block py-2">点击手动下载 .zip</a>}
+              {downloadUrl && <a href={downloadUrl} download={downloadFileName} onClick={() => recordManualBackupRef.current?.()} className="text-primary text-sm underline block py-2">点击手动下载 .zip</a>}
           </div>
       </Modal>
 

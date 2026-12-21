@@ -710,7 +710,38 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
         <button key="export-chat" onClick={() => onPanelAction('export-chat')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
           <span className={`w-14 h-14 rounded-2xl grid place-items-center shadow-sm border ${acnh ? 'bg-white/70 border-[#e6dab4]' : isDiscordStyle ? 'bg-slate-800 border-slate-600' : 'bg-slate-50 border-slate-200'}`}><BookOpenText className="w-6 h-6" weight="bold" /></span>
           <span className="text-xs font-bold">聊天记录管理</span>
-        </button>
+        </button>,
+        <button key="fanwai" onClick={() => onPanelAction('fanwai')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
+          <span className={`w-14 h-14 rounded-2xl grid place-items-center shadow-sm border ${acnh ? 'bg-white/70 border-[#e6dab4] text-[#725d42]' : isDiscordStyle ? 'bg-slate-800 text-amber-300 border-amber-400/20' : 'bg-amber-50 text-amber-600 border-amber-100'}`}><Feather className="w-6 h-6" weight="bold" /></span>
+          <span className="text-xs font-bold">番外</span>
+        </button>,
+        <button key="image-gen" onClick={() => onPanelAction('image-gen')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
+          <span className={`w-14 h-14 rounded-2xl grid place-items-center shadow-sm border ${acnh ? 'bg-white/70 border-[#e6dab4] text-pink-500' : isDiscordStyle ? 'bg-slate-800 text-pink-300 border-pink-400/20' : 'bg-pink-50 text-pink-500 border-pink-100'}`}><Sparkle className="w-6 h-6" weight="bold" /></span>
+          <span className="text-xs font-bold">生图</span>
+        </button>,
+        <button key="location" onClick={() => onPanelAction('location')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
+          <span className={`w-14 h-14 rounded-2xl grid place-items-center shadow-sm border ${acnh ? 'bg-white/70 border-[#e6dab4] text-emerald-600' : isDiscordStyle ? 'bg-slate-800 text-emerald-300 border-emerald-400/20' : 'bg-emerald-50 text-emerald-600 border-emerald-100'}`}><MapPin className="w-6 h-6" weight="bold" /></span>
+          <span className="text-xs font-bold">定位</span>
+        </button>,
+        <button key="novel-reader" onClick={() => onPanelAction('novel-reader')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
+          <span className={`w-14 h-14 rounded-2xl grid place-items-center shadow-sm border ${acnh ? 'bg-white/70 border-[#e6dab4] text-sky-600' : isDiscordStyle ? 'bg-slate-800 text-sky-300 border-sky-400/20' : 'bg-sky-50 text-sky-500 border-sky-100'}`}><BookOpenText className="w-6 h-6" weight="bold" /></span>
+          <span className="text-xs font-bold">读小说</span>
+        </button>,
+        <button key="offline-toggle"
+          onClick={() => onPanelAction('offline-toggle')}
+          onContextMenu={(e) => { e.preventDefault(); onPanelAction('offline-settings'); }}
+          className={`flex flex-col items-center gap-2 active:scale-95 transition-transform relative ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}
+        >
+          <span className={`w-14 h-14 rounded-2xl grid place-items-center shadow-sm border relative ${acnh ? 'bg-white/70 border-[#e6dab4] text-[#725d42]' : isDiscordStyle ? 'bg-slate-800 text-cyan-300 border-cyan-400/20' : 'bg-cyan-50 text-cyan-600 border-cyan-100'}`}>
+              <FilmScript className="w-6 h-6" weight="bold" />
+              {offlineModeEnabled && <span className={`sully-chat-badge-dot absolute -top-1 -right-1 w-3 h-3 rounded-full border-2 ${isDiscordStyle ? 'bg-sky-400 border-slate-900' : 'bg-sky-500 border-white'}`} />}
+          </span>
+          <span className="text-xs font-bold">{offlineModeEnabled ? '线下已开' : '线下模式'}</span>
+        </button>,
+        <button key="voice-favorites" onClick={() => onPanelAction('voice-favorites')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
+          <span className={`w-14 h-14 rounded-2xl grid place-items-center shadow-sm border ${acnh ? 'bg-white/70 border-[#e6dab4] text-[#c17b42]' : isDiscordStyle ? 'bg-slate-800 text-amber-300 border-amber-400/20' : 'bg-amber-50 text-amber-600 border-amber-100'}`}><Star className="w-6 h-6" weight="fill" /></span>
+          <span className="text-xs font-bold">语音收藏</span>
+        </button>,
     ].filter(tile=>!compactHome||['transfer','poke','image','reroll','memory-link','favorites'].includes(String(tile.key)));
     const actionPageCount = Math.max(1, Math.ceil(actionTiles.length / ACTION_PAGE_SIZE));
     useEffect(() => setActionsPage(page => Math.min(page, actionPageCount - 1)), [actionPageCount]);
@@ -815,10 +846,10 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                             style={{ height: 'auto' }}
                         />
                         {!compactHome && onToggleVoice && <button type="button" aria-label="语音输入" aria-haspopup="dialog" aria-expanded={showPanel === 'voice'} onClick={onToggleVoice}
-                            className={`shrink-0 grid place-items-center w-9 h-11 rounded-full ${showPanel === 'voice' ? 'text-primary' : isPixelStyle ? 'text-[#8f674a]' : 'text-slate-400 hover:text-primary'}`}>
+                            className={`sully-chat-voice-button shrink-0 grid place-items-center w-9 h-9 rounded-full ${showPanel === 'voice' ? 'text-primary' : isPixelStyle ? 'text-[#8f674a]' : 'text-slate-400 hover:text-primary'}`}>
                             <Microphone aria-hidden size={22} weight="regular" />
                         </button>}
-                        <button hidden={compactHome} aria-label="表情包面板" onClick={() => setShowPanel(showPanel === 'emojis' ? 'none' : 'emojis')} className={`p-2 shrink-0 ${isDiscordStyle ? 'text-slate-400 hover:text-sky-300' : isPixelStyle ? 'text-[#8f674a] hover:text-[#a16207]' : 'text-slate-400 hover:text-primary'}`}>
+                        <button hidden={compactHome} aria-label="表情包面板" onClick={() => setShowPanel(showPanel === 'emojis' ? 'none' : 'emojis')} className={`sully-chat-emoji-button p-2 shrink-0 ${isDiscordStyle ? 'text-slate-400 hover:text-sky-300' : isPixelStyle ? 'text-[#8f674a] hover:text-[#a16207]' : 'text-slate-400 hover:text-primary'}`}>
                             <Smiley className="w-6 h-6" weight="regular" />
                         </button>
                     </div>
@@ -1024,294 +1055,24 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                     )}
                     {/* Actions Panel (单页上下滚动，不再分页；统一淡色风格) */}
                     {showPanel === 'actions' && !actionsContent && (
-                        <div className="overflow-y-auto no-scrollbar">
-                            {/* 统一图标容器样式：所有功能项用同一套淡色背景 + 细边框，靠小红点提示激活态 */}
-                            <style>{`
-                                .sully-action-tile {
-                                    width: 3rem; height: 3rem; border-radius: 0.75rem;
-                                    display: flex; align-items: center; justify-content: center;
-                                    box-shadow: 0 1px 2px rgba(15,23,42,0.04);
-                                    border: 1px solid rgba(226,232,240,0.9);
-                                    background: #f8fafc; color: #64748b;
-                                    transition: transform 0.15s;
-                                }
-                                .sully-action-tile:active { transform: scale(0.95); }
-                                .sully-action-tile img, .sully-action-tile svg { width: 1.5rem; height: 1.5rem; }
-                                .sully-action-tile-dark {
-                                    background: #1e293b; color: #cbd5e1; border-color: rgba(255,255,255,0.08);
-                                }
-                            `}</style>
-                          <div className="p-4 grid grid-cols-4 gap-5">
-                            {/* 见面：直接跳到该角色的见面模式（等同于进见面 App 并点击该角色） */}
-                            <button onClick={() => onPanelAction('meetup')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
-                                <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                    <Sparkle className="w-6 h-6" weight="fill" />
-                                </div>
-                                <span className="text-xs font-bold">见面</span>
-                            </button>
-
-                            <button onClick={() => onPanelAction('transfer')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
-                                {acnh ? <AcnhActionTile kind="transfer" /> : (
-                                <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                    <Money className="w-6 h-6" weight="bold" />
-                                </div>)}
-                                <span className="text-xs font-bold">转账</span>
-                            </button>
-                            
-                            <button onClick={() => onPanelAction('poke')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
-                                {acnh ? <AcnhActionTile kind="poke" /> : (
-                                <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}><img src="https://cdnjs.cloudflare.com/ajax/libs/twemoji/14.0.2/72x72/1f449.png" alt="poke" className="w-6 h-6" /></div>)}
-                                <span className="text-xs font-bold">戳一戳</span>
-                            </button>
-                            
-                            <button onClick={() => onPanelAction('archive')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
-                                {acnh ? <AcnhActionTile kind="archive" /> : (
-                                <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                    <BookOpenText className="w-6 h-6" weight="bold" />
-                                </div>)}
-                                <span className="text-xs font-bold">{isSummarizing ? '归档中...' : '记忆归档'}</span>
-                            </button>
-                            
-                            <button onClick={() => onPanelAction('settings')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
-                                {acnh ? <AcnhActionTile kind="settings" /> : (
-                                <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                    <GearSix className="w-6 h-6" weight="bold" /></div>)}
-                                <span className="text-xs font-bold">设置</span>
-                            </button>
-                            
-                            <button onClick={() => chatImageInputRef.current?.click()} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
-                                {acnh ? <AcnhActionTile kind="image" /> : (
-                                <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                    <Image className="w-6 h-6" weight="bold" />
-                                </div>)}
-                                <span className="text-xs font-bold">相册</span>
-                            </button>
-                            <input type="file" ref={chatImageInputRef} className="hidden" accept={videoEnabled ? "image/*,video/*" : "image/*"} onChange={(e) => handleImageChange(e, 'chat')} />
-
-                            {/* 生图按钮：打开手动生图面板（角色 / 你 / 合照） */}
-                            <button onClick={() => onPanelAction('image-gen')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
-                                {acnh ? <AcnhActionTile kind="image" /> : (
-                                <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                    <Sparkle className="w-6 h-6" weight="bold" />
-                                </div>)}
-                                <span className="text-xs font-bold">生图</span>
-                            </button>
-
-                            {/* Regenerate Button */}
-                            <button onClick={onReroll} disabled={!canReroll} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${canReroll ? (isDiscordStyle ? 'text-slate-200' : 'text-slate-600') : 'text-slate-300 opacity-50'}`}>
-                                {acnh ? <AcnhActionTile kind="regenerate" /> : (
-                                <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''} ${!canReroll ? 'opacity-50' : ''}`}>
-                                    <ArrowsClockwise className="w-6 h-6" weight="bold" />
-                                </div>)}
-                                <span className="text-xs font-bold">重新生成</span>
-                            </button>
-
-                            {/* 情绪按钮已并入日程 — 情绪/意识流与日程强制同步，配置面板在日程 Modal 下方 */}
-
-                            {/* Schedule Button */}
-                            <button onClick={() => onPanelAction('schedule')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
-                                {acnh ? <AcnhActionTile kind="schedule" /> : (
-                                <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                    <CalendarBlank className="w-6 h-6" weight="bold" />
-                                </div>)}
-                                <span className="text-xs font-bold">日程/情绪</span>
-                            </button>
-
-                            {/* read：小说共读（打开悬浮阅读器） */}
-                            <button
-                              type="button"
-                              onClick={() => onPanelAction('novel-reader')}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}
-                            >
-                              <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                <BookOpenText className="w-6 h-6" weight="bold" />
-                              </div>
-                              <span className="text-xs font-bold">read</span>
-                            </button>
-
-                            {/* 番外：打开全屏番外生成页（副 API 生成小说式番外，收藏到拾光） */}
-                            <button
-                              type="button"
-                              onClick={() => onPanelAction('fanwai')}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}
-                            >
-                              <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                <Feather className="w-6 h-6" weight="bold" />
-                              </div>
-                              <span className="text-xs font-bold">番外</span>
-                            </button>
-
-                            {/* 定位：位置分享（真实定位 / 虚拟定位） */}
-                            <button
-                              type="button"
-                              onClick={() => onPanelAction('location')}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}
-                            >
-                              <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                <MapPin className="w-6 h-6" weight="bold" />
-                              </div>
-                              <span className="text-xs font-bold">定位</span>
-                            </button>
-
-
+                        <div
+                            className="overflow-y-auto no-scrollbar"
+                            onTouchStart={handleActionsSwipeStart}
+                            onTouchMove={handleActionsSwipeMove}
+                            onTouchEnd={handleActionsSwipeEnd}
+                            onClickCapture={handleActionsClickCapture}
+                        >
+                          {Array.from({length: actionPageCount}, (_, page) => (
+                            <div key={page} role="group" aria-label={`聊天功能第 ${page + 1} 页`} className={`sully-chat-action-page p-6 grid grid-cols-4 grid-rows-[repeat(2,96px)] gap-x-4 gap-y-8 ${actionsPage === page ? '' : 'hidden'}`}>
+                              {actionTiles.slice(page * ACTION_PAGE_SIZE, (page + 1) * ACTION_PAGE_SIZE)}
+                            </div>
+                          ))}
+                          <div className="flex items-center justify-center gap-3 pb-3 -mt-2">
+                            {Array.from({length: actionPageCount}, (_, page) => (
+                              <button key={page} type="button" aria-label={`第 ${page + 1} 页`} aria-current={actionsPage === page ? 'page' : undefined} data-active={actionsPage === page ? 'true' : undefined} onClick={() => setActionsPage(page)}
+                                className={`sully-chat-page-dot w-2 h-2 rounded-full transition-all ${actionsPage === page ? (isDiscordStyle ? 'bg-slate-200 w-5' : 'bg-slate-500 w-5') : (isDiscordStyle ? 'bg-slate-600' : 'bg-slate-300')}`} />
+                            ))}
                           </div>
-
-                          <div className="p-4 grid grid-cols-4 gap-5">
-                            {/* 离开后消息：用户超过等待时长没开口，角色来找你（紧邻主动消息 2.0，与上游顺序一致） */}
-                            <button
-                              type="button"
-                              onClick={() => onPanelAction('away-message')}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}
-                            >
-                              <div className="relative">
-                                {acnh ? <AcnhActionTile kind="proactive" /> : (
-                                <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                  <ChatCircleDots className="w-6 h-6" weight="bold" />
-                                </div>)}
-                                {awayMessageOn && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border-2 bg-violet-500 border-white" />}
-                              </div>
-                              <span className="text-xs font-bold">离开后消息</span>
-                            </button>
-
-                            {/* 主动消息 2.0：云端 worker 定时任务 */}
-                            <button onClick={() => onPanelAction('active-msg-2')} className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}>
-                                {acnh ? <AcnhActionTile kind="proactive" /> : (
-                                <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                    <Alarm className="w-6 h-6" weight="bold" />
-                                </div>)}
-                                <span className="text-xs font-bold">主动消息 2.0</span>
-                            </button>
-
-                            {/* 麦当劳：tap 切换激活 */}
-                            <button
-                              onClick={() => {
-                                if (!mcdConfigured) { onPanelAction('mcd-not-configured'); return; }
-                                onPanelAction(mcdActivated ? 'mcd-end' : 'mcd-request');
-                              }}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'} ${!mcdConfigured ? 'opacity-50' : ''}`}
-                            >
-                              {acnh ? <div className="relative"><AcnhActionTile kind="mcd" />{mcdActivated && <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#fc736d] border-2 border-white" />}</div> : (
-                              <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''} relative`}>
-                                  <ForkKnife className="w-6 h-6" weight="bold" />
-                                  {mcdActivated && <span className={`absolute -top-1 -right-1 w-3 h-3 rounded-full border-2 ${isDiscordStyle ? 'bg-yellow-300 border-slate-900' : 'bg-yellow-500 border-white'}`} />}
-                              </div>)}
-                              <span className="text-xs font-bold">{mcdActivated ? '结束麦请求' : '麦当劳'}</span>
-                            </button>
-
-                            {/* 瑞一杯 MCP */}
-                            <button
-                              onClick={() => {
-                                if (!luckinConfigured) { onPanelAction('luckin-not-configured'); return; }
-                                onPanelAction(luckinActivated ? 'luckin-end' : 'luckin-request');
-                              }}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'} ${!luckinConfigured ? 'opacity-50' : ''}`}
-                            >
-                              <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''} relative`}>
-                                  <Coffee className="w-6 h-6" weight="bold" />
-                                  {luckinActivated && <span className={`absolute -top-1 -right-1 w-3 h-3 rounded-full border-2 ${isDiscordStyle ? 'bg-[#C6A15B] border-slate-900' : 'bg-[#C6A15B] border-white'}`} />}
-                              </div>
-                              <span className="text-xs font-bold">{luckinActivated ? '结束瑞一杯' : '瑞一杯'}</span>
-                            </button>
-
-                            {/* HTML 模式：tap 切换，长按设置 */}
-                            <button
-                              onClick={() => onPanelAction('html-mode-toggle')}
-                              onContextMenu={(e) => { e.preventDefault(); onPanelAction('html-mode-settings'); }}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform relative ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}
-                            >
-                              {acnh ? <div className="relative"><AcnhActionTile kind="html" />{htmlModeEnabled && <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#b77dee] border-2 border-white" />}</div> : (
-                              <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''} relative`}>
-                                  <Code className="w-6 h-6" weight="bold" />
-                                  {htmlModeEnabled && <span className={`absolute -top-1 -right-1 w-3 h-3 rounded-full border-2 ${isDiscordStyle ? 'bg-fuchsia-400 border-slate-900' : 'bg-fuchsia-500 border-white'}`} />}
-                              </div>)}
-                              <span className="text-xs font-bold">{htmlModeEnabled ? 'HTML已开' : 'HTML模式'}</span>
-                            </button>
-
-                            {/* 线下模式：tap 切换，长按设置 */}
-                            <button
-                              onClick={() => onPanelAction('offline-toggle')}
-                              onContextMenu={(e) => { e.preventDefault(); onPanelAction('offline-settings'); }}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform relative ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}
-                            >
-                              <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''} relative`}>
-                                  <FilmScript className="w-6 h-6" weight="bold" />
-                                  {offlineModeEnabled && <span className={`absolute -top-1 -right-1 w-3 h-3 rounded-full border-2 ${isDiscordStyle ? 'bg-sky-400 border-slate-900' : 'bg-sky-500 border-white'}`} />}
-                              </div>
-                              <span className="text-xs font-bold">{offlineModeEnabled ? '线下已开' : '线下模式'}</span>
-                            </button>
-
-                            {/* 展示思考 */}
-                            <button
-                              onClick={() => onPanelAction('thinking-settings')}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}
-                            >
-                              {acnh ? <div className="relative"><AcnhActionTile kind="thinking" />{showThinkingChain && <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#889df0] border-2 border-white" />}</div> : (
-                              <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''} relative`}>
-                                  <Brain className="w-6 h-6" weight="bold" />
-                                  {showThinkingChain && <span className={`absolute -top-1 -right-1 w-3 h-3 rounded-full border-2 ${isDiscordStyle ? 'bg-indigo-400 border-slate-900' : 'bg-indigo-500 border-white'}`} />}
-                              </div>)}
-                              <span className="text-xs font-bold">{showThinkingChain ? '思考已开' : '展示思考'}</span>
-                            </button>
-
-                            {/* 聊天装扮：上游整合面板（布局 / 气泡 / 背景 / 提示音 / CSS / 预设 / 心象 / 素材库）。
-                                白框、提示音都在这个面板的分栏里，不再单独占位。 */}
-                            <button
-                              onClick={() => onPanelAction('chrome-css')}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}
-                            >
-                              {acnh ? <AcnhActionTile kind="chrome-css" /> : (
-                              <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                  <PencilSimple className="w-6 h-6" weight="bold" />
-                              </div>)}
-                              <span className="text-xs font-bold">聊天装扮</span>
-                            </button>
-
-                            {/* 记忆链接 */}
-                            <button
-                              onClick={() => onPanelAction('memory-link')}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}
-                            >
-                              <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                <LinkSimple className="w-6 h-6" weight="bold" />
-                              </div>
-                              <span className="text-xs font-bold">记忆链接</span>
-                            </button>
-
-                            {/* 协同工作：打开协作文档窗口 */}
-                            <button
-                              onClick={() => onPanelAction('collaboration')}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}
-                            >
-                              <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                <ShareNetwork className="w-6 h-6" weight="bold" />
-                              </div>
-                              <span className="text-xs font-bold">协同工作</span>
-                            </button>
-
-                            {/* 语音收藏：打开收藏夹 */}
-                            <button
-                              onClick={() => onPanelAction('voice-favorites')}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}
-                            >
-                              <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                <Star className="w-6 h-6" weight="fill" />
-                              </div>
-                              <span className="text-xs font-bold">语音收藏</span>
-                            </button>
-
-                            {/* 导出记录：导出当前角色聊天原文，含每条消息的原始时间 */}
-                            <button
-                              type="button"
-                              onClick={() => onPanelAction('export-chat')}
-                              className={`flex flex-col items-center gap-2 active:scale-95 transition-transform ${acnh ? 'text-[#725d42]' : isDiscordStyle ? 'text-slate-200' : 'text-slate-600'}`}
-                            >
-                              <div className={`sully-action-tile ${isDiscordStyle ? 'sully-action-tile-dark' : ''}`}>
-                                <BookOpenText className="w-6 h-6" weight="bold" />
-                              </div>
-                              <span className="text-xs font-bold">导出记录</span>
-                            </button>
-                          </div>
-
                         </div>
                      )}
                      {showPanel === 'chars' && (
