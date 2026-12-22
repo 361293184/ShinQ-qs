@@ -72,6 +72,7 @@ const SongwritingApp = lazyApp(() => import('../apps/SongwritingApp'));
 const MusicApp = lazyApp(() => import('../apps/MusicApp'));
 const CallApp = lazyApp(() => import('../apps/CallApp'));
 const CompanionApp = lazyApp(() => import('../apps/CompanionApp'));
+const WatchRoomApp = lazyApp(() => import('../apps/WatchRoom'));
 const VoiceDesignerApp = lazyApp(() => import('../apps/VoiceDesignerApp'));
 const GuidebookApp = lazyApp(() => import('../apps/GuidebookApp'));
 const LifeSimApp = lazyApp(() => import('../apps/LifeSimApp'));
@@ -105,6 +106,7 @@ let idlePreloadCursor = 0;
 // AppID 由下方 import 引入，ES 模块提升后全模块可用。
 const APP_BY_ID: Partial<Record<AppID, PreloadableLazy>> = {
   [AppID.Companion]: CompanionApp,
+  [AppID.WatchRoom]: WatchRoomApp,
   [AppID.SpaceManager]: SpaceManager,
   [AppID.Settings]: Settings, [AppID.Character]: Character, [AppID.Chat]: Chat,
   [AppID.GroupChat]: GroupChat, [AppID.ThemeMaker]: ThemeMaker, [AppID.Appearance]: Appearance,
@@ -1086,6 +1088,7 @@ const PhoneShell: React.FC = () => {
       case AppID.Music: return <MusicApp />;
       case AppID.Call: return <CallApp />;
       case AppID.Companion: return null; // Mounted by CompanionSessionSlot below.
+      case AppID.WatchRoom: return <WatchRoomApp />;
       case AppID.VoiceDesigner: return <VoiceDesignerApp />;
       case AppID.Guidebook: return <GuidebookApp />;
       case AppID.LifeSim: return <LifeSimApp />;

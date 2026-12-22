@@ -1258,8 +1258,11 @@ export async function injectMemoryPalace(
     // 群聊和私聊共用同一个角色，谈话状态（os_conversation_engagement_v2:<charId>）是私聊那条线的；
     // 群聊另用一个不落盘的键，既不读私聊的上一轮状态，也不把群里的判断写回私聊。
     const groupRecall = trace.entryPoint === 'group_chat';
-    const engagementKey = groupRecall ? `${char.id}#group` : char.id;
-    const interactiveRecall = isChatConversationEntry(trace.entryPoint) || trace.entryPoint === 'collaboration' || proactiveRecall || groupRecall;
+    // 观影室共看也共用同一个角色，但那是另一条会话线（角色在看片子时的对话状态），
+    // 单独一个键，既不读私聊的上一轮状态，也不把观影室的判断写回私聊。
+    const watchRoomRecall = trace.entryPoint === 'watch_room';
+    const engagementKey = groupRecall ? `${char.id}#group` : watchRoomRecall ? `${char.id}#watch_room` : char.id;
+    const interactiveRecall = isChatConversationEntry(trace.entryPoint) || trace.entryPoint === 'collaboration' || proactiveRecall || groupRecall || watchRoomRecall;
     // 主动消息通常在角色已经回复后打包。只为分析回看最后一轮真实用户发言；
     // 检索和最终历史仍使用完整可见范围，不丢掉角色回复，也不回读水位线外原文。
     let analysisMessages = traceContext?.analysisMessages ?? recentMessages ?? [];

@@ -61,6 +61,7 @@ import { ensureStoryTimelineRepair, invalidateStoryTimelineRepair } from './stor
 
 import { orderWorldEpisodes } from './worldHome/episodeOrder';
 import type { InstalledCustomApp, CustomAppDataRecord, CustomAppWriteRecord } from './customApps/types';
+import type { WatchRecord } from './watchRoom/types';
 import { mergeRestoredCustomAppIcon, sanitizeRestoredCustomApps } from './customApps/restoredApps';
 
 
@@ -120,7 +121,8 @@ const DB_NAME = spaceDatabaseName('AetherOS_Data');
 //      有的测试库在更早的版本号上就建了这两张表，所以建表和建索引都按「不存在才建」写，不看 oldVersion。
 // v80：自定义 App 的写入记录 custom_app_writes（每笔写入一行，按 appId 建索引，见 docs/custom-apps.md「写入记录与撤销」）。
 // v81：api_call_log 改成一次调用一行并加 usageDigest 索引；旧的整份记录 'log' 和 'usage-daily' 升级时直接删掉（见 docs/api-call-log.md「存储」）。
-const DB_VERSION = 81;
+// v82：观影室观看记录 watch_records（指纹→进度+时间轴，不含视频本体）。
+const DB_VERSION = 82;
 
 const STORE_CHARACTERS = 'characters';
 const STORE_CHAR_GROUPS = 'character_groups'; // 角色分组定义（角色通过 groupId 指向；与群聊 groups 无关）
@@ -185,6 +187,7 @@ const STORE_STORY_THEATER_MASKS = 'story_theater_masks'; // 剧场原创人物�
 const STORE_CUSTOM_APPS = 'custom_apps';           // 自定义 App：已安装的包（主键 id = manifest.id）
 const STORE_CUSTOM_APP_DATA = 'custom_app_data';   // 自定义 App 自己的键值数据（主键 [appId, key]）
 const STORE_CUSTOM_APP_WRITES = 'custom_app_writes'; // 自定义 App 写回主应用的记录（主键 id，索引 appId）
+const STORE_WATCH_RECORDS = 'watch_records';         // 观影室观看记录（指纹→进度+时间轴，不含视频本体）
 
 // API 调用记录：保留近 5 天，超期丢弃；再加一个硬上限，防止失控的循环调用把存储塞爆
 const API_CALL_LOG_MAX_AGE_MS = 5 * 24 * 60 * 60 * 1000;
@@ -718,6 +721,9 @@ function makeSpaceOpener(DB_NAME: string, watchLoss: boolean) {
       }
 
       createStore(STORE_HOTNEWS, { keyPath: 'id' });
+
+      // v82: 观影室观看记录（指纹→进度+时间轴，不含视频本体）
+      createStore(STORE_WATCH_RECORDS, { keyPath: 'id' });
 
       // ─── Memory Palace (记忆宫殿) stores ───
       if (!db.objectStoreNames.contains('memory_nodes')) {
@@ -4598,6 +4604,28 @@ export const DB = {
       const transaction = db.transaction(STORE_VR_LETTERS, 'readwrite');
       transaction.objectStore(STORE_VR_LETTERS).delete(id);
       return transactionDone(transaction, 'deleteVRLetter');
+  },
+
+  // --- 观影室：观看记录（只存文本时间轴，视频本体不落库）---
+  getWatchRecords: async (): Promise<WatchRecord[]> => {
+      const db = await openDB();
+      if (!db.objectStoreNames.contains(STORE_WATCH_RECORDS)) return [];
+      const rows = await readLocalCursor<WatchRecord>(db, STORE_WATCH_RECORDS);
+      return rows.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  },
+
+  saveWatchRecord: async (record: WatchRecord): Promise<void> => {
+      const db = await openDB();
+      const transaction = db.transaction(STORE_WATCH_RECORDS, 'readwrite');
+      transaction.objectStore(STORE_WATCH_RECORDS).put(record);
+      return transactionDone(transaction, 'saveWatchRecord');
+  },
+
+  deleteWatchRecord: async (id: string): Promise<void> => {
+      const db = await openDB();
+      const transaction = db.transaction(STORE_WATCH_RECORDS, 'readwrite');
+      transaction.objectStore(STORE_WATCH_RECORDS).delete(id);
+      return transactionDone(transaction, 'deleteWatchRecord');
   },
 
   // --- 家园（世界定义 + 演绎历史）---

@@ -44,6 +44,7 @@ import {
   ArrowsLeftRight,
   SquaresFour,
   Leaf,
+  FilmSlate,
 } from '@phosphor-icons/react';
 
 // SVG 图标库 - Phosphor Icons
@@ -79,6 +80,7 @@ export const Icons: Record<string, React.FC<{ className?: string }>> = {
   Music: ({ className }) => <MusicNotes className={className} weight="regular" />,
   Call: ({ className }) => <PhoneCall className={className} weight="regular" />,
   Companion: ({ className }) => <Compass className={className} weight="regular" />,
+  WatchRoom: ({ className }) => <FilmSlate className={className} weight="regular" />,
   Guidebook: ({ className }) => <Crosshair className={className} weight="regular" />,
   LifeSim: ({ className }) => <Smiley className={className} weight="regular" />,
   MemoryPalace: ({ className }) => <Brain className={className} weight="regular" />,
@@ -101,6 +103,7 @@ export const INSTALLED_APPS: AppConfig[] = [
   { id: AppID.Chat, name: 'Message', icon: 'Chat', color: 'green' },
   { id: AppID.Call, name: '电话', icon: 'Call', color: 'emerald' },
   { id: AppID.Companion, name: '同行', icon: 'Companion', color: 'emerald' },
+  { id: AppID.WatchRoom, name: '观影室', icon: 'WatchRoom', color: 'slate' },
   { id: AppID.GroupChat, name: '群聊', icon: 'GroupChat', color: 'violet' },
   { id: AppID.Room, name: '小小窝', icon: 'Room', color: 'rose' },
   // 家园不再做独立桌面图标，改从「小小窝 · 像素家园」里进入（openApp(AppID.WorldHome) 仍可渲染）

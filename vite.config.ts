@@ -2,8 +2,6 @@ import { defineConfig, loadEnv, type Plugin, type ProxyOptions, type UserConfig 
 
 import react from '@vitejs/plugin-react';
 import { execSync } from 'node:child_process';
-import { writeFileSync, mkdirSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
 import { bakeVoiceMiddleware } from './server/bake-voice-middleware';
 import { staticCachePlugin } from './scripts/static-cache-build';
 import { homeResourcePacksPlugin } from './scripts/home-resource-packs.mjs';
@@ -43,22 +41,28 @@ const routeMinimaxByRegion: ProxyOptions['configure'] = (proxy) => {
 const RELEASE_BRANCHES = new Set(['main', 'master']);
 const UTC8_OFFSET_MS = 8 * 60 * 60 * 1000;
 
-// 构建完成后把版本信息写到 dist/version.json，供「检查更新」拉取线上最新版本对比。
-function emitVersionJson(gitInfo: { branch: string; commit: string }, buildTime: string): Plugin {
+// 构建完成后把版本信息写到输出目录的 version.json，供「检查更新」拉取线上最新版本对比。
+// buildId 一起带上：「检查更新」要靠它比较线上与本机谁新谁旧（见 utils/checkUpdate.ts），
+// 线上比本机旧时报「live-behind」，避免用户点刷新反而降级。
+// 用 generateBundle + emitFile 而不是自己写文件：这样它跟着实际 outDir 走，
+// 不会在用 --outDir 指定别的目录时把 version.json 漏在 dist 里。
+function emitVersionJson(gitInfo: { branch: string; commit: string }, buildTime: string, buildId: string): Plugin {
   return {
     name: 'emit-version-json',
     apply: 'build',
-    writeBundle() {
+    generateBundle() {
       const payload = {
         branch: gitInfo.branch,
         commit: gitInfo.commit,
         label: `${gitInfo.branch}@${gitInfo.commit}`,
         time: buildTime,
+        buildId,
       };
-      const outDir = 'dist';
-      const file = resolve(outDir, 'version.json');
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, JSON.stringify(payload, null, 2), 'utf8');
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify(payload, null, 2) + '\n',
+      });
     },
   };
 }
@@ -131,7 +135,7 @@ const buildConfig = (mode: string, env: Record<string, string>): UserConfig => (
     startupRecoveryPlugin(appBuildId, releaseChannel, CANARY_HOST),
     pageBuildMetadataPlugin({ buildId: appBuildId, branch: gitInfo.branch, commit: gitInfo.commit, time: buildTime }),
     react(),
-    emitVersionJson(gitInfo, buildTime),
+    emitVersionJson(gitInfo, buildTime, appBuildId),
     customAppSandboxPlugin(),
     staticCachePlugin({ buildId: appBuildId, appVersion: releaseUpdateVersion(APP_VERSION_TAG, releaseChannel, appBuildId) }),
     {
