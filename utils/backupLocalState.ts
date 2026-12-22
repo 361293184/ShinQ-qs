@@ -48,6 +48,8 @@ export interface LocalStateEntry {
  * 各 key 的权威定义位置见每行注释 —— 这里是备份视角的登记，不是定义的搬运；
  * 那些模块内的常量是私有的（未 export），因此本表集中写一次，改动时两处都要看。
  */
+import { isDisposableLocalKey } from './localDocumentKeys';
+
 export const LOCAL_STATE_ENTRIES: LocalStateEntry[] = [
     // ─────────── 用户内容类（丢失不可恢复，优先保） ───────────
     {
@@ -388,14 +390,28 @@ export function isRegisteredLocalStateKey(key: string): boolean {
  * 收集所有登记键的当前值。无任何数据时返回 undefined，
  * 这样旧版本读到此字段为 undefined 时不会误判为「备份里是空的」而清空本地。
  */
-export function collectLocalStateBackup(): Record<string, string> | undefined {
+export function collectLocalStateBackup(mode?: 'text_only' | 'media_only' | 'full'): Record<string, string> | undefined {
     if (!hasLocalStorage()) return undefined;
     const out: Record<string, string> = {};
 
     const take = (key: string): void => {
+        // 上游把一些可重建的缓存/诊断键判为不进备份（utils/localDocumentKeys.ts）。
+        // 只在导出主流程传了 mode 时按新语义过滤；不传 mode 的调用（含本模块的往返
+        // 测试、旧备份兼容读取）仍全量收集，登记表本身也保留这些键以便读旧包。
+        if (mode && isDisposableLocalKey(key)) return;
         try {
-            const value = window.localStorage.getItem(key);
-            if (value !== null) out[key] = value;
+            let value = window.localStorage.getItem(key);
+            if (value === null) return;
+            // text_only 包不带媒体：专辑封面改由上游 localDocuments 的 albumFields 走 media_only 旁路，
+            // 这里若原样带上，text_only 导入后会把图片一起写回本机。
+            if (mode === 'text_only' && key === 'sully_music_local_album_v1') {
+                try {
+                    const songs = JSON.parse(value);
+                    if (Array.isArray(songs)) value = JSON.stringify(songs.map(song =>
+                        song && typeof song === 'object' ? { ...song, albumPic: '' } : song));
+                } catch { /* 值坏了就保持原样 */ }
+            }
+            out[key] = value;
         } catch {
             /* 单键读取失败不影响其余键 */
         }
