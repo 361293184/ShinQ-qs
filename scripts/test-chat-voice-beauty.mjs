@@ -28,23 +28,15 @@ try {
         await page.getByRole('button', { name: '关闭语音输入', exact: true }).click();
         assert.equal(await input.inputValue(), '测试', 'opening and closing voice retains the draft');
     }
-    async function openVoiceFromLastPage() {
+    async function openVoiceFromMenu() {
         await actions.click();
-        const dots = page.locator('.sully-chat-page-dot');
-        const pages = page.locator('.sully-chat-action-page');
-        const count = await pages.count();
-        assert(count > 1);
-        for (let i = 0; i < count; i++) {
-            await dots.nth(i).click();
-            const group = pages.nth(i);
-            assert(await group.isVisible());
-            const item = group.getByRole('button', { name: '发语音', exact: true });
-            assert.equal(await item.count(), Number(i === count - 1), 'only the final page offers voice input');
-            if (i === count - 1) {
-                assert.equal(await group.getByRole('button').last().textContent(), '发语音');
-                await item.click();
-            }
-        }
+        const grid = page.locator('.sully-chat-action-page');
+        await grid.waitFor();
+        assert.equal(await page.locator('.sully-chat-page-dot').count(), 0);
+        const item = grid.getByRole('button', { name: '发语音', exact: true });
+        assert.equal(await item.count(), 1);
+        assert.equal(await grid.getByRole('button').last().textContent(), '发语音');
+        await item.click();
         await checkVoiceDialog();
     }
     async function checkOtherButtons() {
@@ -68,7 +60,7 @@ try {
         assert(Math.abs((a.y + a.height / 2) - (b.y + b.height / 2)) < 2, 'microphone stays on the text row');
         await voice.click();
         await checkVoiceDialog();
-        await openVoiceFromLastPage();
+        await openVoiceFromMenu();
         await checkOtherButtons();
 
         await page.evaluate(() => window.voiceBeautyQA.setMenuOnly(true));
@@ -76,7 +68,7 @@ try {
         await page.waitForFunction(css => document.querySelector('.sully-chat-root > style')?.textContent === css, legacyCss);
         await input.click();
         assert(await input.evaluate(el => el === document.activeElement), 'textarea accepts taps without a microphone hot zone');
-        await openVoiceFromLastPage();
+        await openVoiceFromMenu();
         await checkOtherButtons();
         const menuOnlyLayout = await layout();
 
@@ -86,7 +78,7 @@ try {
         await actions.click();
         assert.deepEqual(menuOnlyLayout, await layout(), 'menu-only layout matches the original controls without microphone support');
     }
-    console.log('PASS: default and menu-only voice, final menu page, legacy layout and hit targets at 320/390/430px');
+    console.log('PASS: default and menu-only voice, single scrolling menu, legacy layout and hit targets at 320/390/430px');
 } finally {
     await browser.close();
 }

@@ -23,25 +23,20 @@ try{
  await notice.getByRole('button',{name:'知道了'}).click();
  assert.equal(await page.evaluate(()=>localStorage.getItem('sully-chat-decoration-announcement-v1:chat')),'seen');
  await page.getByRole('button',{name:'聊天功能',exact:true}).click();
+ // 菜单是单页整体上下滚动：所有项都在同一个 grid，没有分页圆点，也没有滑动翻页。
  for(const width of [320,390]){
-  await page.setViewportSize({width,height:844});let first;
-  for(let i=1;i<=3;i++){
-   await page.getByRole('button',{name:'第 '+i+' 页',exact:true}).click();
-   const grid=page.getByRole('group',{name:'聊天功能第 '+i+' 页',exact:true});
-   assert.equal(await grid.getByRole('button').count(),i===3?2:8);
-   const bounds=await grid.boundingBox();if(!first)first=bounds;else{assert.equal(bounds.height,first.height);assert.equal(bounds.y,first.y);}
-   assert.equal(await grid.evaluate(el=>el.scrollWidth>el.clientWidth),false);
-   if(i===2){await grid.getByRole('button',{name:'聊天装扮',exact:true}).waitFor();await grid.getByRole('button',{name:'相册',exact:true}).waitFor();}
-   if(i===3){await grid.getByRole('button',{name:'对话校准',exact:true}).waitFor();await grid.getByRole('button',{name:'收藏',exact:true}).waitFor();}
-   await page.screenshot({path:'output/chat-decoration/actions-'+width+'-'+i+'.png'});
-  }
+  await page.setViewportSize({width,height:844});
+  const grid=page.locator('.sully-chat-action-page');await grid.waitFor();
+  assert.equal(await page.getByRole('button',{name:/^第 \d+ 页$/}).count(),0);
+  assert(await grid.getByRole('button').count()>8);
+  assert.equal(await grid.evaluate(el=>el.scrollWidth>el.clientWidth),false);
+  await grid.getByRole('button',{name:'聊天装扮',exact:true}).waitFor();
+  await grid.getByRole('button',{name:'相册',exact:true}).waitFor();
+  await grid.getByRole('button',{name:'对话校准',exact:true}).waitFor();
+  await grid.getByRole('button',{name:'收藏',exact:true}).waitFor();
+  await page.screenshot({path:'output/chat-decoration/actions-'+width+'.png'});
  }
- // Swipe boundaries and action clicks still work with the new pagination.
- const swipe=async(dx)=>{const surface=page.getByRole('group',{name:/聊天功能第/}).locator('..');await surface.evaluate((el,delta)=>{for(const [type,x] of [['touchstart',200],['touchmove',200+delta],['touchend',200+delta]]){const event=new Event(type,{bubbles:true});Object.defineProperty(event,type==='touchend'?'changedTouches':'touches',{value:[{clientX:x,clientY:600}]});el.dispatchEvent(event);}},dx);};
- await swipe(-100);assert.equal(await page.getByRole('button',{name:'第 3 页',exact:true}).getAttribute('aria-current'),'page');
- await swipe(100);assert.equal(await page.getByRole('button',{name:'第 2 页',exact:true}).getAttribute('aria-current'),'page');
- // A synthesized click after swiping is swallowed; a subsequent deliberate click opens the panel.
- await page.getByRole('button',{name:'聊天装扮',exact:true}).click();await page.getByRole('button',{name:'聊天装扮',exact:true}).click();
+ await page.getByRole('button',{name:'聊天装扮',exact:true}).click();
  await page.getByRole('complementary',{name:'ChatApp 装扮'}).waitFor();assert.equal(await notice.count(),0);
  await page.reload();await page.getByRole('button',{name:'聊天功能',exact:true}).waitFor();assert.equal(await notice.count(),0);
  // An acknowledgement from the originally shipped decoration-only notice is also respected.
@@ -58,5 +53,5 @@ try{
  await group('表情包与输入栏').locator('summary').click();await group('表情包与输入栏').getByRole('button',{name:'大 160px · 旧版',exact:true}).click();assert.equal((await state()).char.chatAppearance.chatEmojiSize,'large');
  await panel.getByRole('checkbox',{name:/单独调整布局/}).uncheck();assert.equal((await state()).char.chatAppearance.chatEmojiSize,'large');assert.equal((await state()).char.chatFineTune.enabled,false);
  await panel.getByRole('group',{name:'正在设置'}).getByRole('button',{name:'全局默认',exact:true}).click();await group('头部与在线状态').locator('summary').click();await group('头部与在线状态').getByRole('button',{name:'状态胶囊',exact:true}).click();assert.equal((await state()).theme.chatStatusStyle,'pill');assert.equal((await state()).char.chatAppearance.chatStatusStyle,'dot');
- assert.deepEqual(errors,[]);console.log('PASS ChatApp entry notice, legacy acknowledgement, 8/8/2 action pages, stable height at 320/390px, swipes, moved controls and scope isolation');
+ assert.deepEqual(errors,[]);console.log('PASS ChatApp entry notice, legacy acknowledgement, single scrolling action menu at 320/390px, moved controls and scope isolation');
 }finally{await browser.close();}

@@ -938,7 +938,7 @@ const Settings: React.FC = () => {
   const [exportUserScope, setExportUserScope] = useState<'current' | 'all'>('current');
   // 卡片内页签：备份默认打开已在用的那一侧
   const [backupTab, setBackupTab] = useState<'local' | 'cloud'>(() => cloudBackupConfig.enabled ? 'cloud' : 'local');
-  const [apiTab, setApiTab] = useState<'chat' | 'vision' | 'video' | 'decision' | 'logs'>(entry === 'vision' || entry === 'video' ? entry : 'chat');
+  const [apiTab, setApiTab] = useState<'chat' | 'vision' | 'video' | 'imagegen' | 'decision' | 'logs'>(entry === 'vision' || entry === 'video' ? entry : 'chat');
   const [videoFocus, setVideoFocus] = useState<CompanionVideoProvider>();
   const [voiceFocus, setVoiceFocus] = useState<{ provider?: TtsProvider }>();
   // 语音转文字列表里豆包那一行的「配置」展开没有（豆包的 Key 单独填，其余几家沿用角色语音引擎里的 Key）
@@ -3446,7 +3446,7 @@ const Settings: React.FC = () => {
             onFocusRequest={detail => setApiTab(detail === 'logs' ? 'logs' : 'chat')}
         >
             <SettingsTabs prefix="settings-api" label="API 类型" selected={apiTab} onSelect={setApiTab}
-                tabs={[{ id: 'chat', label: '对话' }, { id: 'vision', label: '识图' }, { id: 'video', label: '视频理解' }, { id: 'decision', label: '决策模型' }, { id: 'logs', label: 'API 调用记录' }]}>
+                tabs={[{ id: 'chat', label: '对话' }, { id: 'vision', label: '识图' }, { id: 'video', label: '视频理解' }, { id: 'imagegen', label: '生图' }, { id: 'decision', label: '决策模型' }, { id: 'logs', label: 'API 调用记录' }]}>
             {apiTab === 'chat' ? (
               <div className="api-connection-compact">
                 <ApiSlotEditor
@@ -3636,8 +3636,285 @@ const Settings: React.FC = () => {
                     </div>
                 </div>
               </div>
-            ) : apiTab === 'video' ? <div data-companion-video><CompanionVideoSettings key={videoFocus} initialProvider={videoFocus} api={apiConfig}
-              saveVideoApi={config => updateApiConfig(videoProfilePatch(apiConfig, config))}/></div> : apiTab === 'decision' ? <DecisionModelSettings /> : apiTab === 'logs' ? <ApiCallLogModal embedded isOpen onClose={() => setApiTab('chat')} /> : (
+            ) : apiTab === 'video' ? <div data-companion-video>
+              <CompanionVideoSettings key={videoFocus} initialProvider={videoFocus} api={apiConfig}
+                saveVideoApi={config => updateApiConfig(videoProfilePatch(apiConfig, config))}/>
+              {/* 链接解析与主模型直传：原来挂在自制视频 API 卡里的两项本地配置，随视频设置一起收进 API 配置 */}
+              <div className="mt-4 space-y-3">
+                {/* 极数本源 = 分享链接解析，不是视觉模型：只吐标题/配图/视频直链，
+                    真正"看懂"画面还得靠视频理解里接的服务。收在这里是因为它属于同一条链路。 */}
+                <div className="rounded-2xl border border-slate-200/70 bg-white/60 p-3.5 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-600">极数本源 · 链接解析</div>
+                            <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                                小红书 / 抖音 / B站 分享链接靠它解析出标题、配图、视频直链。
+                                它不是视觉模型，不负责看懂画面——那一步交给「视频理解」里的服务。
+                            </p>
+                        </div>
+                        <span className={`shrink-0 text-[9px] font-bold px-2 py-1 rounded-full ${
+                            localVideoParseKey.trim() ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-400'
+                        }`}>
+                            {localVideoParseKey.trim() ? '自定义 Key' : '共享 Key'}
+                        </span>
+                    </div>
+                    <input
+                        type="password"
+                        value={localVideoParseKey}
+                        onChange={event => setLocalVideoParseKey(event.target.value)}
+                        placeholder="sk_live_...（留空 = 用内置共享 Key）"
+                        className="w-full bg-white/60 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:bg-white transition-all"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                        <p className="text-[9px] text-slate-300 leading-relaxed">
+                            共享 Key 全站共用额度，可能被用光；填自己的更稳（apizero.cn 注册）。
+                        </p>
+                        <button
+                            type="button"
+                            onClick={handleSaveVideoParseKey}
+                            className="shrink-0 px-4 py-2 rounded-xl text-[11px] font-bold text-slate-600 border border-slate-200 bg-white active:scale-95 transition-all"
+                        >
+                            保存
+                        </button>
+                    </div>
+                </div>
+
+                {/* 主模型直传：多模态主模型可以直接看小红书配图，省掉一次识图/视频调用。 */}
+                <div className="rounded-2xl border border-slate-200/70 bg-white/60 p-3.5 space-y-3">
+                    <div>
+                        <div className="text-xs font-bold text-slate-600">主模型直传图片</div>
+                        <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+                            主模型本身能看图时，小红书配图直接随聊天请求发过去，不用再单独跑一次识图/视频理解。
+                            先点「测试主模型识图」确认它能收图，再交给自动。
+                        </p>
+                    </div>
+                    <div className="flex bg-slate-100 rounded-xl p-1 gap-1">
+                        {([
+                            ['auto', '自动'],
+                            ['on', '开'],
+                            ['off', '关'],
+                        ] as const).map(([value, label]) => (
+                            <button
+                                key={value}
+                                type="button"
+                                onClick={() => handleChangeMainVisionMode(value)}
+                                className={`flex-1 py-2 rounded-lg text-xs font-semibold transition-all ${
+                                    mainVisionMode === value ? 'bg-white text-slate-700 shadow-sm' : 'text-slate-400'
+                                }`}
+                            >
+                                {label}
+                            </button>
+                        ))}
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                        <p className="text-[9px] text-slate-400 leading-relaxed">
+                            {mainVisionMode === 'off'
+                                ? '已关闭：配图走文字描述，需要单独的识图/视频理解服务。'
+                                : mainVisionMode === 'on'
+                                    ? '强制直传：主模型不吃图会让整轮聊天报错，确认过再用。'
+                                    : mainVisionSupported === true
+                                        ? '已探测：支持直传，配图不再单独花钱。'
+                                        : mainVisionSupported === false
+                                            ? '已探测：不支持，配图仍走文字描述。'
+                                            : '未探测：暂时按文字走，点测试后自动判断。'}
+                        </p>
+                        <button
+                            type="button"
+                            onClick={handleProbeMainVision}
+                            disabled={probingMainVision}
+                            className="shrink-0 px-3 py-2 rounded-xl text-[11px] font-bold text-sky-600 border border-sky-200 bg-sky-50 active:scale-95 transition-all disabled:opacity-50"
+                        >
+                            {probingMainVision ? '探测中…' : '测试主模型识图'}
+                        </button>
+                    </div>
+                </div>
+              </div>
+            </div> : apiTab === 'imagegen' ? (
+              <div>
+                <p className="text-[11px] text-slate-400 mb-4 leading-relaxed pl-1">
+                    角色会根据上下文自动生成图片（如自拍、场景照片）。填写中转站地址和 API Key 即可使用。
+                </p>
+                <div className="space-y-3 pl-1">
+                    <div>
+                        <label className="text-[10px] text-slate-400 font-bold block mb-1.5 tracking-wider">URL（中转站地址）</label>
+                        <input
+                            type="text"
+                            value={localImageGenBaseUrl}
+                            onChange={e => setLocalImageGenBaseUrl(e.target.value)}
+                            placeholder="https://你的中转站地址/v1"
+                            className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 px-3 text-xs text-slate-700 focus:outline-none focus:border-rose-300 focus:ring-2 focus:ring-rose-100 transition-all"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-[10px] text-slate-400 font-bold block mb-1.5 tracking-wider">KEY</label>
+                        <input
+                            type="password"
+                            value={localImageGenKey}
+                            onChange={e => setLocalImageGenKey(e.target.value)}
+                            placeholder="sk-..."
+                            className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 px-3 text-xs text-slate-700 focus:outline-none focus:border-rose-300 focus:ring-2 focus:ring-rose-100 transition-all"
+                        />
+                    </div>
+                    <div>
+                        <label className="text-[10px] text-slate-400 font-bold block mb-1.5 tracking-wider">MODEL</label>
+                        <div className="flex items-center gap-2">
+                            <input
+                                type="text"
+                                value={localImageGenModel}
+                                onChange={e => setLocalImageGenModel(e.target.value)}
+                                placeholder="dall-e-3"
+                                className="flex-1 h-9 rounded-xl bg-slate-50 border border-slate-200 px-3 text-xs text-slate-700 focus:outline-none focus:border-rose-300 focus:ring-2 focus:ring-rose-100 transition-all"
+                            />
+                            <button
+                                type="button"
+                                onClick={handleFetchImageGenModels}
+                                disabled={imageGenFetchingModels}
+                                className="h-9 px-3 rounded-xl bg-rose-50 text-rose-600 text-xs font-bold active:scale-95 transition-all hover:bg-rose-100 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1"
+                                title="从中转站拉取模型列表"
+                            >
+                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className={`w-3.5 h-3.5 ${imageGenFetchingModels ? 'animate-spin' : ''}`}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
+                                </svg>
+                                <span>刷新模型</span>
+                            </button>
+                        </div>
+                        {imageGenModelList.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => setShowImageGenModelModal(true)}
+                                className="mt-1.5 text-[10px] text-rose-500 hover:text-rose-600 font-medium"
+                            >
+                                📋 已缓存 {imageGenModelList.length} 个模型，点此重新选择
+                            </button>
+                        )}
+                    </div>
+                    <button
+                        type="button"
+                        onClick={handleTestImageGenConnection}
+                        disabled={imageGenTesting}
+                        className="w-full h-9 rounded-xl bg-rose-50 text-rose-600 text-xs font-bold active:scale-95 transition-all hover:bg-rose-100 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 mt-1"
+                    >
+                        {imageGenTesting ? (
+                            <>
+                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 animate-spin">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
+                                </svg>
+                                <span>测试中…</span>
+                            </>
+                        ) : imageGenTestResult ? (
+                            imageGenTestResult.success ? (
+                                <span className="text-emerald-600">✓ {imageGenTestResult.message}</span>
+                            ) : (
+                                <span className="text-red-500">✗ {imageGenTestResult.message}</span>
+                            )
+                        ) : (
+                            <>
+                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-3.5 h-3.5">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+                                </svg>
+                                <span>测试连接</span>
+                            </>
+                        )}
+                    </button>
+                    <button
+                        onClick={handleSaveImageGen}
+                        className="w-full h-10 rounded-xl font-bold text-sm text-white active:scale-[0.98] transition-all shadow-sm mt-2"
+                        style={{ background: 'linear-gradient(135deg, #f43f5e, #e11d48)' }}
+                    >
+                        {imageGenStatusMsg || '保存生图设置'}
+                    </button>
+
+                    {/* ===== 生图模式开关（角色 / 用户 / 合照）===== */}
+                    <div className="mt-4 pt-3 border-t border-slate-100">
+                        <label className="text-[10px] text-slate-400 font-bold block mb-2 tracking-wider">角色主动生图</label>
+                        <div className="space-y-2">
+                            {/* 角色主动发照片 */}
+                            <div className="mt-1 pt-2 border-t border-slate-100">
+                                <button
+                                    type="button"
+                                    onClick={() => setLocalImageGenProactiveEnabled(!localImageGenProactiveEnabled)}
+                                    className="flex items-center gap-3 w-full"
+                                >
+                                    <div className={`w-9 h-5 rounded-full transition-colors relative flex-shrink-0 ${localImageGenProactiveEnabled ? 'bg-violet-400' : 'bg-slate-300'}`}>
+                                        <div className={`w-4 h-4 rounded-full bg-white shadow-sm absolute top-0.5 transition-all ${localImageGenProactiveEnabled ? 'left-[17px]' : 'left-[2px]'}`} />
+                                    </div>
+                                    <span className={`text-[11px] font-bold ${localImageGenProactiveEnabled ? 'text-violet-600' : 'text-slate-500'}`}>允许角色主动发照片</span>
+                                </button>
+                                <p className="text-[10px] text-slate-400 leading-relaxed mt-1.5">
+                                    开启后角色会像真人一样，结合自己的性格与你们的共同记忆，在合适的时机主动发照片 / 自拍 / 合照给你，频率由角色自然拿捏。
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* ===== 生图预设管理 — 多个 API 预设快速切换 ===== */}
+                    <div className="mt-3 pt-3 border-t border-slate-100">
+                        <div className="flex items-center justify-between mb-2">
+                            <label className="text-[10px] text-slate-400 font-bold tracking-wider">预设管理</label>
+                            <button
+                                type="button"
+                                onClick={() => setShowImageGenPresetModal(true)}
+                                className="text-[10px] text-rose-500 hover:text-rose-600 font-bold flex items-center gap-1"
+                            >
+                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3 h-3">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0ZM3.75 12h.007v.008H3.75V12Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm-.375 5.25h.007v.008H3.75v-.008Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
+                                </svg>
+                                管理预设
+                                {imageGenPresets.length > 0 && <span className="text-rose-400">({imageGenPresets.length})</span>}
+                            </button>
+                        </div>
+                        {imageGenPresets.length === 0 ? (
+                            <div className="text-[10px] text-slate-400 leading-relaxed mb-2 px-1">
+                                还没有预设。填写好 URL / KEY / MODEL 后，给当前配置起个名字保存，方便以后一键切换不同的生图渠道。
+                            </div>
+                        ) : (
+                            <div className="flex gap-1.5 mb-2 overflow-x-auto no-scrollbar pb-1">
+                                {imageGenPresets.map(p => {
+                                    const active = p.id === activeImageGenPresetId;
+                                    return (
+                                        <button
+                                            key={p.id}
+                                            type="button"
+                                            onClick={() => handleApplyImageGenPreset(p)}
+                                            className={`flex-shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all active:scale-95 border ${
+                                                active
+                                                    ? 'bg-rose-100 text-rose-700 border-rose-200'
+                                                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                            }`}
+                                            title={`${p.baseUrl}\nModel: ${p.model}`}
+                                        >
+                                            {p.name}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
+                        <div className="flex gap-1.5">
+                            <input
+                                type="text"
+                                value={newImageGenPresetName}
+                                onChange={e => setNewImageGenPresetName(e.target.value)}
+                                onKeyDown={e => { if (e.key === 'Enter') handleSaveImageGenPreset(); }}
+                                placeholder="预设名称（如：MJ、官方、DALL·E）"
+                                className="flex-1 h-8 rounded-lg bg-slate-50 border border-slate-200 px-2.5 text-[11px] text-slate-700 focus:outline-none focus:border-rose-300 focus:ring-2 focus:ring-rose-100 transition-all"
+                                maxLength={20}
+                            />
+                            <button
+                                type="button"
+                                onClick={handleSaveImageGenPreset}
+                                className="h-8 px-3 rounded-lg bg-rose-50 text-rose-600 text-[11px] font-bold active:scale-95 transition-all hover:bg-rose-100 whitespace-nowrap"
+                                title="把当前的 URL / KEY / MODEL 保存为新预设"
+                            >
+                                保存预设
+                            </button>
+                        </div>
+                        {imageGenPresetStatusMsg && (
+                            <div className="text-[10px] text-rose-500 text-center mt-1.5">{imageGenPresetStatusMsg}</div>
+                        )}
+                    </div>
+                </div>
+              </div>
+            ) : apiTab === 'decision' ? <DecisionModelSettings /> : apiTab === 'logs' ? <ApiCallLogModal embedded isOpen onClose={() => setApiTab('chat')} /> : (
               <div data-vision-settings className="api-connection-compact">
                 <div className="flex items-center justify-between gap-3">
                     <div>
@@ -3710,230 +3987,6 @@ const Settings: React.FC = () => {
             </SettingsTabs>
         </SettingsSection>}
 
-        {/* 独立视频 API：主模型看不懂视频，这里先把视频转成文字。与识图各存各的槽位。 */}
-        {(!entry || section === 'api') && <SettingsSection
-            title="视频 API"
-            badge={
-                <span className={`text-[9px] font-bold px-2 py-1 rounded-full ${
-                    apiConfig.videoApi?.enabled
-                        ? 'bg-sky-100 text-sky-600'
-                        : 'bg-slate-100 text-slate-400'
-                }`}>
-                    {apiConfig.videoApi?.enabled ? '已接入' : '未接入'}
-                </span>
-            }
-            icon={
-                <div className="p-2 bg-sky-100/60 rounded-xl text-sky-600">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="m15.75 10.5 4.72-4.72a.75.75 0 0 1 1.28.53v11.38a.75.75 0 0 1-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 0 0 2.25-2.25v-9a2.25 2.25 0 0 0-2.25-2.25h-9A2.25 2.25 0 0 0 2.25 7.5v9a2.25 2.25 0 0 0 2.25 2.25Z" />
-                    </svg>
-                </div>
-            }
-        >
-            <div className="space-y-4">
-                <div className="rounded-2xl border border-sky-100 bg-sky-50/60 p-3.5">
-                    <div className="flex items-center justify-between gap-3">
-                        <div>
-                            <div className="text-xs font-bold text-slate-600">接入独立视频 API</div>
-                            <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
-                                角色才能"看"到你发的视频画面和声音。
-                            </p>
-                        </div>
-                        <button
-                            type="button"
-                            role="switch"
-                            aria-checked={localVideoEnabled}
-                            onClick={handleToggleVideoApi}
-                            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${localVideoEnabled ? 'bg-sky-500' : 'bg-slate-200'}`}
-                        >
-                            <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${localVideoEnabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
-                        </button>
-                    </div>
-                </div>
-
-                <p className="text-[10px] text-slate-400 leading-relaxed px-1">
-                    开启后，每段聊天视频只会先交给这里的视觉模型识别一次，并把结果写成
-                    <span className="font-semibold text-sky-600"> [视频：模型看到的内容] </span>
-                    再发给主 API；之后聊天和重 roll 都直接复用，不会重复扣费。关闭时视频照常发送，只是角色看不到内容。
-                </p>
-
-                <div className={`space-y-3 transition-opacity ${localVideoEnabled ? 'opacity-100' : 'opacity-50'}`}>
-                    <div>
-                        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block pl-1">URL</label>
-                        <input
-                            type="text"
-                            value={localVideoUrl}
-                            onChange={event => { setLocalVideoUrl(event.target.value); setVideoTestResult(null); }}
-                            disabled={!localVideoEnabled}
-                            placeholder="https://open.bigmodel.cn/api/paas/v4"
-                            className="w-full bg-white/60 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:bg-white transition-all disabled:cursor-not-allowed"
-                        />
-                    </div>
-                    <div>
-                        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block pl-1">Key</label>
-                        <input
-                            type="password"
-                            value={localVideoKey}
-                            onChange={event => { setLocalVideoKey(event.target.value); setVideoTestResult(null); }}
-                            disabled={!localVideoEnabled}
-                            placeholder="sk-..."
-                            className="w-full bg-white/60 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:bg-white transition-all disabled:cursor-not-allowed"
-                        />
-                    </div>
-                    <div>
-                        <div className="flex justify-between items-center mb-1.5 pl-1">
-                            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Model</label>
-                            <button
-                                type="button"
-                                onClick={fetchVideoModels}
-                                disabled={!localVideoEnabled || isLoadingVideoModels}
-                                className="text-[10px] text-sky-600 font-bold disabled:text-slate-300"
-                            >
-                                {isLoadingVideoModels ? '拉取中...' : '刷新模型列表'}
-                            </button>
-                        </div>
-                        <button
-                            type="button"
-                            onClick={() => setShowVideoModelModal(true)}
-                            disabled={!localVideoEnabled}
-                            title={localVideoModel || '选择或手动输入模型'}
-                            className="w-full bg-white/60 border border-slate-200/60 rounded-xl px-4 py-3 text-sm text-slate-700 flex justify-between items-center gap-2 active:bg-white transition-all shadow-sm disabled:cursor-not-allowed"
-                        >
-                            <span className="font-mono overflow-hidden whitespace-nowrap min-w-0 flex-1 text-left text-ellipsis">
-                                {localVideoModel || '选择或手动输入模型...'}
-                            </span>
-                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4 text-slate-400 shrink-0"><path fillRule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" /></svg>
-                        </button>
-                    </div>
-                </div>
-
-                <div className="flex items-center justify-between px-1 text-[10px] text-slate-400">
-                    <span>今日已用</span>
-                    <span className="font-mono text-slate-500">{readVideoApiUsage().count} 次</span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                    <button
-                        type="button"
-                        onClick={handleTestVideoApi}
-                        disabled={testingVideoApi || !localVideoEnabled || !localVideoUrl.trim() || !localVideoKey.trim() || !localVideoModel.trim()}
-                        className="py-3 rounded-2xl font-bold text-sky-600 border border-sky-200 bg-sky-50 active:scale-95 transition-all disabled:opacity-40"
-                    >
-                        {testingVideoApi ? '视频测试中…' : '🧪 测试视频'}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => handleSaveVideoApi()}
-                        disabled={testingVideoApi}
-                        className="py-3 rounded-2xl font-bold text-white shadow-lg shadow-sky-500/20 bg-sky-500 active:scale-95 transition-all disabled:opacity-50"
-                    >
-                        保存视频 API
-                    </button>
-                </div>
-                {videoStatusMsg && (
-                    <div className="text-[11px] text-center text-sky-600 bg-sky-50 px-3 py-2 rounded-xl">{videoStatusMsg}</div>
-                )}
-                <p className="text-[9px] text-slate-300 px-1 leading-relaxed">
-                    测试会现场录一段 2.5 秒的紫色方块动画发给该模型，确认真能看懂画面，并消耗一次极小请求。
-                    智谱的地址填 https://open.bigmodel.cn/api/paas/v4，模型填 glm-4.6v-flash。
-                </p>
-                {videoTestResult && (
-                    <div className={`text-xs px-3 py-2 rounded-xl leading-relaxed ${
-                        videoTestResult.startsWith('✅') ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'
-                    }`}>
-                        {videoTestResult}
-                    </div>
-                )}
-
-                {/* 极数本源 = 分享链接解析，不是视觉模型：只吐标题/配图/视频直链，
-                    真正"看懂"画面还得靠上面填的视频模型。放这张卡里是因为它属于同一条链路。 */}
-                <div className="rounded-2xl border border-slate-200/70 bg-white/60 p-3.5 space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                            <div className="text-xs font-bold text-slate-600">极数本源 · 链接解析</div>
-                            <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
-                                小红书 / 抖音 / B站 分享链接靠它解析出标题、配图、视频直链。
-                                它不是视觉模型，不负责看懂画面——那一步还是交给上面的视频 API。
-                            </p>
-                        </div>
-                        <span className={`shrink-0 text-[9px] font-bold px-2 py-1 rounded-full ${
-                            localVideoParseKey.trim() ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-400'
-                        }`}>
-                            {localVideoParseKey.trim() ? '自定义 Key' : '共享 Key'}
-                        </span>
-                    </div>
-                    <input
-                        type="password"
-                        value={localVideoParseKey}
-                        onChange={event => setLocalVideoParseKey(event.target.value)}
-                        placeholder="sk_live_...（留空 = 用内置共享 Key）"
-                        className="w-full bg-white/60 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:bg-white transition-all"
-                    />
-                    <div className="flex items-center justify-between gap-2">
-                        <p className="text-[9px] text-slate-300 leading-relaxed">
-                            共享 Key 全站共用额度，可能被用光；填自己的更稳（apizero.cn 注册）。
-                        </p>
-                        <button
-                            type="button"
-                            onClick={handleSaveVideoParseKey}
-                            className="shrink-0 px-4 py-2 rounded-xl text-[11px] font-bold text-slate-600 border border-slate-200 bg-white active:scale-95 transition-all"
-                        >
-                            保存
-                        </button>
-                    </div>
-                </div>
-
-                {/* 主模型直传：多模态主模型可以直接看小红书配图，省掉一次识图/视频 API 调用。 */}
-                <div className="rounded-2xl border border-slate-200/70 bg-white/60 p-3.5 space-y-3">
-                    <div>
-                        <div className="text-xs font-bold text-slate-600">主模型直传图片</div>
-                        <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
-                            主模型本身能看图时，小红书配图直接随聊天请求发过去，不用再单独跑一次识图/视频 API。
-                            先点「测试主模型识图」确认它能收图，再交给自动。
-                        </p>
-                    </div>
-                    <div className="flex bg-slate-100 rounded-xl p-1 gap-1">
-                        {([
-                            ['auto', '自动'],
-                            ['on', '开'],
-                            ['off', '关'],
-                        ] as const).map(([value, label]) => (
-                            <button
-                                key={value}
-                                type="button"
-                                onClick={() => handleChangeMainVisionMode(value)}
-                                className={`flex-1 py-2 rounded-lg text-xs font-semibold transition-all ${
-                                    mainVisionMode === value ? 'bg-white text-slate-700 shadow-sm' : 'text-slate-400'
-                                }`}
-                            >
-                                {label}
-                            </button>
-                        ))}
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                        <p className="text-[9px] text-slate-400 leading-relaxed">
-                            {mainVisionMode === 'off'
-                                ? '已关闭：配图走文字描述，需要独立的识图/视频 API。'
-                                : mainVisionMode === 'on'
-                                    ? '强制直传：主模型不吃图会让整轮聊天报错，确认过再用。'
-                                    : mainVisionSupported === true
-                                        ? '已探测：支持直传，配图不再单独花钱。'
-                                        : mainVisionSupported === false
-                                            ? '已探测：不支持，配图仍走文字描述。'
-                                            : '未探测：暂时按文字走，点测试后自动判断。'}
-                        </p>
-                        <button
-                            type="button"
-                            onClick={handleProbeMainVision}
-                            disabled={probingMainVision}
-                            className="shrink-0 px-3 py-2 rounded-xl text-[11px] font-bold text-sky-600 border border-sky-200 bg-sky-50 active:scale-95 transition-all disabled:opacity-50"
-                        >
-                            {probingMainVision ? '探测中…' : '测试主模型识图'}
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </SettingsSection>}
 
         {/* 语音与写歌 — 非 LLM 类 API，不会跟随预设切换 */}
         {(!entry || section === 'audio') && <SettingsSection
@@ -4231,203 +4284,6 @@ const Settings: React.FC = () => {
         </SettingsSection>}
 
 
-        {/* 生图 API 设置 — 独立配置项，角色自拍 / 场景照片会用 */}
-        {(!entry || section === 'api') && <SettingsSection
-            title="生图 API 设置"
-            icon={
-                <div className="p-2 bg-rose-100/50 rounded-xl text-rose-600">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Zm10.5-11.25h.008v.008h-.008V8.25Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
-                    </svg>
-                </div>
-            }
-            actions={
-                <span className="text-[10px] text-slate-400 bg-slate-100 px-2 py-1 rounded-full">图片生成</span>
-            }
-        >
-            <p className="text-[11px] text-slate-400 mb-4 leading-relaxed pl-1">
-                角色会根据上下文自动生成图片（如自拍、场景照片）。填写中转站地址和 API Key 即可使用。
-            </p>
-            <div className="space-y-3 pl-1">
-                <div>
-                    <label className="text-[10px] text-slate-400 font-bold block mb-1.5 tracking-wider">URL（中转站地址）</label>
-                    <input
-                        type="text"
-                        value={localImageGenBaseUrl}
-                        onChange={e => setLocalImageGenBaseUrl(e.target.value)}
-                        placeholder="https://你的中转站地址/v1"
-                        className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 px-3 text-xs text-slate-700 focus:outline-none focus:border-rose-300 focus:ring-2 focus:ring-rose-100 transition-all"
-                    />
-                </div>
-                <div>
-                    <label className="text-[10px] text-slate-400 font-bold block mb-1.5 tracking-wider">KEY</label>
-                    <input
-                        type="password"
-                        value={localImageGenKey}
-                        onChange={e => setLocalImageGenKey(e.target.value)}
-                        placeholder="sk-..."
-                        className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 px-3 text-xs text-slate-700 focus:outline-none focus:border-rose-300 focus:ring-2 focus:ring-rose-100 transition-all"
-                    />
-                </div>
-                <div>
-                    <label className="text-[10px] text-slate-400 font-bold block mb-1.5 tracking-wider">MODEL</label>
-                    <div className="flex items-center gap-2">
-                        <input
-                            type="text"
-                            value={localImageGenModel}
-                            onChange={e => setLocalImageGenModel(e.target.value)}
-                            placeholder="dall-e-3"
-                            className="flex-1 h-9 rounded-xl bg-slate-50 border border-slate-200 px-3 text-xs text-slate-700 focus:outline-none focus:border-rose-300 focus:ring-2 focus:ring-rose-100 transition-all"
-                        />
-                        <button
-                            type="button"
-                            onClick={handleFetchImageGenModels}
-                            disabled={imageGenFetchingModels}
-                            className="h-9 px-3 rounded-xl bg-rose-50 text-rose-600 text-xs font-bold active:scale-95 transition-all hover:bg-rose-100 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1"
-                            title="从中转站拉取模型列表"
-                        >
-                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className={`w-3.5 h-3.5 ${imageGenFetchingModels ? 'animate-spin' : ''}`}>
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
-                            </svg>
-                            <span>刷新模型</span>
-                        </button>
-                    </div>
-                    {imageGenModelList.length > 0 && (
-                        <button
-                            type="button"
-                            onClick={() => setShowImageGenModelModal(true)}
-                            className="mt-1.5 text-[10px] text-rose-500 hover:text-rose-600 font-medium"
-                        >
-                            📋 已缓存 {imageGenModelList.length} 个模型，点此重新选择
-                        </button>
-                    )}
-                </div>
-                <button
-                    type="button"
-                    onClick={handleTestImageGenConnection}
-                    disabled={imageGenTesting}
-                    className="w-full h-9 rounded-xl bg-rose-50 text-rose-600 text-xs font-bold active:scale-95 transition-all hover:bg-rose-100 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 mt-1"
-                >
-                    {imageGenTesting ? (
-                        <>
-                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 animate-spin">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
-                            </svg>
-                            <span>测试中…</span>
-                        </>
-                    ) : imageGenTestResult ? (
-                        imageGenTestResult.success ? (
-                            <span className="text-emerald-600">✓ {imageGenTestResult.message}</span>
-                        ) : (
-                            <span className="text-red-500">✗ {imageGenTestResult.message}</span>
-                        )
-                    ) : (
-                        <>
-                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-3.5 h-3.5">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-                            </svg>
-                            <span>测试连接</span>
-                        </>
-                    )}
-                </button>
-                <button
-                    onClick={handleSaveImageGen}
-                    className="w-full h-10 rounded-xl font-bold text-sm text-white active:scale-[0.98] transition-all shadow-sm mt-2"
-                    style={{ background: 'linear-gradient(135deg, #f43f5e, #e11d48)' }}
-                >
-                    {imageGenStatusMsg || '保存生图设置'}
-                </button>
-
-                {/* ===== 生图模式开关（角色 / 用户 / 合照）===== */}
-                <div className="mt-4 pt-3 border-t border-slate-100">
-                    <label className="text-[10px] text-slate-400 font-bold block mb-2 tracking-wider">角色主动生图</label>
-                    <div className="space-y-2">
-                        {/* 角色主动发照片 */}
-                        <div className="mt-1 pt-2 border-t border-slate-100">
-                            <button
-                                type="button"
-                                onClick={() => setLocalImageGenProactiveEnabled(!localImageGenProactiveEnabled)}
-                                className="flex items-center gap-3 w-full"
-                            >
-                                <div className={`w-9 h-5 rounded-full transition-colors relative flex-shrink-0 ${localImageGenProactiveEnabled ? 'bg-violet-400' : 'bg-slate-300'}`}>
-                                    <div className={`w-4 h-4 rounded-full bg-white shadow-sm absolute top-0.5 transition-all ${localImageGenProactiveEnabled ? 'left-[17px]' : 'left-[2px]'}`} />
-                                </div>
-                                <span className={`text-[11px] font-bold ${localImageGenProactiveEnabled ? 'text-violet-600' : 'text-slate-500'}`}>允许角色主动发照片</span>
-                            </button>
-                            <p className="text-[10px] text-slate-400 leading-relaxed mt-1.5">
-                                开启后角色会像真人一样，结合自己的性格与你们的共同记忆，在合适的时机主动发照片 / 自拍 / 合照给你，频率由角色自然拿捏。
-                            </p>
-                        </div>
-                    </div>
-                </div>
-
-                {/* ===== 生图预设管理 — 多个 API 预设快速切换 ===== */}
-                <div className="mt-3 pt-3 border-t border-slate-100">
-                    <div className="flex items-center justify-between mb-2">
-                        <label className="text-[10px] text-slate-400 font-bold tracking-wider">预设管理</label>
-                        <button
-                            type="button"
-                            onClick={() => setShowImageGenPresetModal(true)}
-                            className="text-[10px] text-rose-500 hover:text-rose-600 font-bold flex items-center gap-1"
-                        >
-                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3 h-3">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0ZM3.75 12h.007v.008H3.75V12Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm-.375 5.25h.007v.008H3.75v-.008Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
-                            </svg>
-                            管理预设
-                            {imageGenPresets.length > 0 && <span className="text-rose-400">({imageGenPresets.length})</span>}
-                        </button>
-                    </div>
-                    {imageGenPresets.length === 0 ? (
-                        <div className="text-[10px] text-slate-400 leading-relaxed mb-2 px-1">
-                            还没有预设。填写好 URL / KEY / MODEL 后，给当前配置起个名字保存，方便以后一键切换不同的生图渠道。
-                        </div>
-                    ) : (
-                        <div className="flex gap-1.5 mb-2 overflow-x-auto no-scrollbar pb-1">
-                            {imageGenPresets.map(p => {
-                                const active = p.id === activeImageGenPresetId;
-                                return (
-                                    <button
-                                        key={p.id}
-                                        type="button"
-                                        onClick={() => handleApplyImageGenPreset(p)}
-                                        className={`flex-shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all active:scale-95 border ${
-                                            active
-                                                ? 'bg-rose-100 text-rose-700 border-rose-200'
-                                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                                        }`}
-                                        title={`${p.baseUrl}\nModel: ${p.model}`}
-                                    >
-                                        {p.name}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    )}
-                    <div className="flex gap-1.5">
-                        <input
-                            type="text"
-                            value={newImageGenPresetName}
-                            onChange={e => setNewImageGenPresetName(e.target.value)}
-                            onKeyDown={e => { if (e.key === 'Enter') handleSaveImageGenPreset(); }}
-                            placeholder="预设名称（如：MJ、官方、DALL·E）"
-                            className="flex-1 h-8 rounded-lg bg-slate-50 border border-slate-200 px-2.5 text-[11px] text-slate-700 focus:outline-none focus:border-rose-300 focus:ring-2 focus:ring-rose-100 transition-all"
-                            maxLength={20}
-                        />
-                        <button
-                            type="button"
-                            onClick={handleSaveImageGenPreset}
-                            className="h-8 px-3 rounded-lg bg-rose-50 text-rose-600 text-[11px] font-bold active:scale-95 transition-all hover:bg-rose-100 whitespace-nowrap"
-                            title="把当前的 URL / KEY / MODEL 保存为新预设"
-                        >
-                            保存预设
-                        </button>
-                    </div>
-                    {imageGenPresetStatusMsg && (
-                        <div className="text-[10px] text-rose-500 text-center mt-1.5">{imageGenPresetStatusMsg}</div>
-                    )}
-                </div>
-            </div>
-        </SettingsSection>}
 
         {/* 扩展连接：实时感知（天气、热点等真实世界信息）和 MCP（外部工具服务器）都是把外部信息接进对话，合在一张卡片里用页签切换 */}
         {(!entry || section === 'extensions') && <SettingsSection

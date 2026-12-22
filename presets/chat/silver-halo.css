@@ -346,7 +346,7 @@
 
 /* 加号保留完整的触控区域，星影仅在图标下面。 */
 .sully-chat-root .sully-chat-panel:has(.sully-chat-action-page) { background: #f1f0f5; border: 0; box-shadow: none; }
-.sully-chat-root .sully-chat-action-page { grid-template-rows: repeat(2,minmax(68px,auto)); gap: 7px 3px; padding: 12px 10px 8px; }
+.sully-chat-root .sully-chat-action-page { grid-auto-rows: minmax(68px,auto); gap: 7px 3px; padding: 12px 10px 8px; }
 .sully-chat-root .sully-chat-action-page > button { gap: 2px; color: #514f58; }
 .sully-chat-root .sully-chat-action-page > button > :first-child {
     position: relative; isolation: isolate; display: grid; place-items: center;

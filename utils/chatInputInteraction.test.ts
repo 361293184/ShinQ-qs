@@ -146,17 +146,19 @@ describe('private chat input controls', () => {
         expect(textarea().parentElement).toBe(wrap);
     });
 
-    it('keeps voice last on the final private menu page and restores the old input row in menu-only mode', () => {
+    it('keeps voice last in the single scrolling private menu and restores the old input row in menu-only mode', () => {
         const onToggleVoice = vi.fn();
         renderInput({ showPanel:'actions', onToggleVoice });
         const originalInput = textarea();
         const inline = container.querySelector<HTMLButtonElement>('.sully-chat-voice-button')!;
-        const pages = container.querySelectorAll<HTMLElement>('.sully-chat-action-page');
-        const lastPage = pages[pages.length - 1];
-        const tile = lastPage.lastElementChild as HTMLButtonElement;
+        const page = container.querySelector<HTMLElement>('.sully-chat-action-page')!;
+        const tile = page.lastElementChild as HTMLButtonElement;
         expect(tile.textContent).toBe('发语音');
         expect(tile.getAttribute('aria-haspopup')).toBe('dialog');
         expect(container.querySelectorAll('.sully-chat-action-voice')).toHaveLength(1);
+        // 菜单是整页上下滚动，没有分页圆点，也没有隐藏的其它页。
+        expect(container.querySelectorAll('.sully-chat-action-page')).toHaveLength(1);
+        expect(container.querySelector('.sully-chat-page-dot')).toBeNull();
         act(() => inline.click());
         expect(onToggleVoice).toHaveBeenCalledTimes(1);
 
@@ -166,8 +168,6 @@ describe('private chat input controls', () => {
         expect(textarea().value).toBe('你好');
         const emoji = container.querySelector<HTMLButtonElement>('.sully-chat-input-wrap > textarea + button:last-child')!;
         expect(emoji.getAttribute('aria-label')).toBe('表情包面板');
-        act(() => container.querySelector<HTMLButtonElement>(`[aria-label="第 ${pages.length} 页"]`)!.click());
-        expect(lastPage.classList.contains('hidden')).toBe(false);
         act(() => tile.click());
         expect(onToggleVoice).toHaveBeenCalledTimes(2);
         expect(document.activeElement).toBe(container.querySelector('.sully-chat-actions-button'));
@@ -223,11 +223,13 @@ describe('private chat input controls', () => {
         expect(props.setShowPanel).not.toHaveBeenCalled();
     });
 
-    it('keeps the action page while typing or using a custom grid and clamps it in compact mode', () => {
-        const currentPage = () => container.querySelector('.sully-chat-page-dot[aria-current="page"]')?.getAttribute('aria-label');
+    it('keeps the whole scrolling action menu while typing or using a custom grid and trims it in compact mode', () => {
+        const tiles = () => container.querySelectorAll('.sully-chat-action-page > button').length;
         renderInput({ showPanel: 'actions' });
-        act(() => container.querySelector<HTMLButtonElement>('[aria-label="第 2 页"]')!.click());
-        expect(currentPage()).toBe('第 2 页');
+        expect(container.querySelectorAll('.sully-chat-action-page')).toHaveLength(1);
+        expect(container.querySelector('.sully-chat-page-dot')).toBeNull();
+        const full = tiles();
+        expect(full).toBeGreaterThan(8);
         renderInput({ showPanel: 'none' });
         renderInput({ input: '测试' });
         expect(container.querySelector('.sully-chat-action-page')).toBeNull();
@@ -235,10 +237,10 @@ describe('private chat input controls', () => {
         expect(container.textContent).toContain('群聊工具');
         expect(container.querySelector('.sully-chat-action-page')).toBeNull();
         renderInput({ actionsContent: undefined });
-        expect(currentPage()).toBe('第 2 页');
+        expect(tiles()).toBe(full);
         renderInput({ showPanel: 'none', compactHome: true });
         renderInput({ showPanel: 'actions' });
-        expect(currentPage()).toBe('第 1 页');
+        expect(tiles()).toBeLessThan(full);
         expect(container.querySelectorAll('.sully-chat-action-page')).toHaveLength(1);
     });
 

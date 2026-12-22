@@ -24,7 +24,6 @@ import { useReducedBlur } from '../../utils/blurPolicy';
 import { IS_IOS_PACKAGE } from '../../utils/iosPackage';
 
 const EMOJI_PAGE_SIZE = 40;
-const ACTION_PAGE_SIZE = 8;
 
 interface ChatInputAreaProps {
     compactHome?: boolean;
@@ -124,7 +123,6 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
     unreadMessages = {},
     customThemes = [], onUpdateTheme = () => {}, onRemoveTheme = () => {}, activeThemeId = '',
     actionsContent,
-    previewActionsPage=0,
     onPanelAction, onImageSelect, isSummarizing, videoEnabled,
     categories = [], activeCategory = 'default',
     onReroll, canReroll,
@@ -207,7 +205,6 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
         document.addEventListener('pointerdown', blurOnOutsidePointer, true);
         return () => document.removeEventListener('pointerdown', blurOnOutsidePointer, true);
     }, [canEndEditing, isInputFocused]);
-    const [selectedActionsPage, setActionsPage] = useState(previewActionsPage);
     // 气泡样式面板：搜索 + 两步确认删除（防止 hover 小 × 误删）
     const [bubbleSearch, setBubbleSearch] = useState('');
     // 会话面板的主要用途仍是切换聊天；气泡选择作为次级工具默认收起。
@@ -235,8 +232,6 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
     const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const startPos = useRef({ x: 0, y: 0 });
     const isLongPressTriggered = useRef(false); // Track if long press action fired
-    const actionsSwipeStart = useRef<{ x: number; y: number } | null>(null);
-    const actionsSwipeMoved = useRef(false);
     const useIOSStandaloneInputFix = isIOSStandaloneWebApp();
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -320,48 +315,6 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
     const handleTouchEnd = () => {
         clearTimer();
     };
-
-    // --- Actions Panel Swipe (up/down page switch) ---
-    const handleActionsSwipeStart = (e: React.TouchEvent) => {
-        const t = e.touches[0];
-        actionsSwipeStart.current = { x: t.clientX, y: t.clientY };
-        actionsSwipeMoved.current = false;
-    };
-
-    const handleActionsSwipeMove = (e: React.TouchEvent) => {
-        if (!actionsSwipeStart.current) return;
-        const t = e.touches[0];
-        const dx = t.clientX - actionsSwipeStart.current.x;
-        const dy = t.clientY - actionsSwipeStart.current.y;
-        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
-            actionsSwipeMoved.current = true;
-        }
-    };
-
-    const handleActionsSwipeEnd = (e: React.TouchEvent) => {
-        if (!actionsSwipeStart.current) return;
-        const t = e.changedTouches[0];
-        const dx = t.clientX - actionsSwipeStart.current.x;
-        const dy = t.clientY - actionsSwipeStart.current.y;
-        actionsSwipeStart.current = null;
-        const SWIPE_THRESHOLD = 40;
-        if (Math.abs(dy) > SWIPE_THRESHOLD && Math.abs(dy) > Math.abs(dx)) {
-            if (dy < 0 && actionsPage < actionPageCount - 1) {
-                setActionsPage(actionsPage + 1);
-            } else if (dy > 0 && actionsPage > 0) {
-                setActionsPage(actionsPage - 1);
-            }
-        }
-    };
-
-    const handleActionsClickCapture = (e: React.MouseEvent) => {
-        if (actionsSwipeMoved.current) {
-            e.stopPropagation();
-            e.preventDefault();
-            actionsSwipeMoved.current = false;
-        }
-    };
-
 
     // Wrapper for Click to prevent conflicts
     const handleItemClick = (e: React.MouseEvent, item: any, type: 'emoji' | 'category') => {
@@ -750,13 +703,6 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
             </button>
         );
     }
-    const actionPageCount = Math.ceil(actionTiles.length / ACTION_PAGE_SIZE);
-    // 收起时记住页码。重新打开时按当前可用功能数裁剪，避免切换到精简面板后首帧空白。
-    const actionsPage = actionPageCount ? Math.min(selectedActionsPage, actionPageCount - 1) : selectedActionsPage;
-    useEffect(() => {
-        if (actionsPage !== selectedActionsPage) setActionsPage(actionsPage);
-    }, [actionsPage, selectedActionsPage]);
-
     return (
         <>
         {emojiSelectionMode && (
@@ -1043,26 +989,11 @@ const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                             {actionsContent}
                         </div>
                     )}
-                    {/* Actions Panel: eight entries per page, with a stable two-row height */}
+                    {/* Actions Panel：整张菜单单页上下滚动，不再分页、不再横/纵滑动翻页 */}
                     {showBuiltInActions && (
-                        <div
-                            className="overflow-y-auto no-scrollbar"
-                            style={{ touchAction: 'pan-x' }}
-                            onTouchStart={handleActionsSwipeStart}
-                            onTouchMove={handleActionsSwipeMove}
-                            onTouchEnd={handleActionsSwipeEnd}
-                            onClickCapture={handleActionsClickCapture}
-                        >
-                          {Array.from({length: actionPageCount}, (_, page) => (
-                            <div key={page} role="group" aria-label={`聊天功能第 ${page + 1} 页`} className={`sully-chat-action-page p-6 grid grid-cols-4 grid-rows-[repeat(2,96px)] gap-x-4 gap-y-8 ${actionsPage === page ? '' : 'hidden'}`}>
-                              {actionTiles.slice(page * ACTION_PAGE_SIZE, (page + 1) * ACTION_PAGE_SIZE)}
-                            </div>
-                          ))}
-                          <div className="flex items-center justify-center gap-3 pb-3 -mt-2">
-                            {Array.from({length: actionPageCount}, (_, page) => (
-                              <button key={page} type="button" aria-label={`第 ${page + 1} 页`} aria-current={actionsPage === page ? 'page' : undefined} data-active={actionsPage === page ? 'true' : undefined} onClick={() => setActionsPage(page)}
-                                className={`sully-chat-page-dot w-2 h-2 rounded-full transition-all ${actionsPage === page ? (isDiscordStyle ? 'bg-slate-200 w-5' : 'bg-slate-500 w-5') : (isDiscordStyle ? 'bg-slate-600' : 'bg-slate-300')}`} />
-                            ))}
+                        <div className="overflow-y-auto no-scrollbar">
+                          <div className="sully-chat-action-page p-6 grid grid-cols-4 gap-x-4 gap-y-8">
+                            {actionTiles}
                           </div>
                         </div>
                      )}
