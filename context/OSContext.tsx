@@ -3504,6 +3504,12 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
   const updateApiConfig = (updates: Partial<APIConfig>) => {
     const touchedMainConn = 'baseUrl' in updates || 'apiKey' in updates || 'model' in updates || 'apiType' in updates;
     const newConfig = mergeApiConfigUpdate(apiConfigRef.current, updates);
+    // 副 API 沿用主 API 的预设与凭据，只独立保留模型 / 流式开关：
+    // 主地址或密钥一变就同步过去，避免轻量任务继续打旧端点。
+    if ('baseUrl' in updates || 'apiKey' in updates) {
+      newConfig.subBaseUrl = newConfig.baseUrl;
+      newConfig.subApiKey = newConfig.apiKey;
+    }
     apiConfigRef.current = newConfig;
     setApiConfig(newConfig);
     localStorage.setItem('os_api_config', JSON.stringify(newConfig));
@@ -6456,6 +6462,9 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
   const openApp = (appId: AppID) => {
     // iOS 包不带小红书和自定义 App（docs/ios-package.md）：快捷入口或旧代码直接打开也不进去。
     if (!isAppInPackage(appId)) return;
+    // 普通入口打开 Message 一律先到会话列表：清掉可能残留的通知深链，
+    // 避免「上次通知直达过对话框，这次点桌面私聊却跳过列表」。通知直达走 setActiveApp，不过这里。
+    if (appId === AppID.Chat) consumeChatDeepLink();
     // 有挂起的见面时，不管从哪个入口打开见面都回到它：当前角色和见面一起切回去，
     // 同一次渲染里生效，DateApp 挂载第一帧就是那个角色。
     if (appId === AppID.Date && suspendedDateRef.current) setActiveCharacterId(suspendedDateRef.current.charId);

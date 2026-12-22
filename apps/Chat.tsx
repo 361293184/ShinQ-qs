@@ -5165,7 +5165,8 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                 memoryPalaceStatusText={memoryPalaceStatus}
                 lastTokenUsage={lastTokenUsage}
                 tokenBreakdown={tokenBreakdown}
-                onClose={closeApp}
+                // 两级导航：私聊返回先回会话列表，列表页的返回才关闭 Message 回桌面
+                onClose={() => setView('list')}
                 onTriggerAI={handleManualTrigger}
                 triggerIcon={isTyping || instantChatPending ? 'stop' : 'lightning'}
                 hideTrigger={inputPreferences.sendButtonGenerates}

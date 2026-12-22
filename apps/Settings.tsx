@@ -28,6 +28,8 @@ import { isVisionApiReady } from '../utils/visionApi';
 import { llmApiType, normalizeLlmBaseUrl, type LlmApiType } from '../utils/llmEndpoint';
 import { fetchLlm } from '../utils/anthropicApi';
 import ModelPicker from '../components/settings/ModelPicker';
+import ApiPresetEditorModal from '../components/settings/ApiPresetEditorModal';
+import ApiPresetPicker from '../components/settings/ApiPresetPicker';
 import { buildModelPickerView } from '../utils/modelPickerView';
 
 import { useFirstUseGuideStep } from '../utils/firstUseGuide';
@@ -416,9 +418,7 @@ const Settings: React.FC = () => {
   const [localTemperature, setLocalTemperature] = useState<number>(
     typeof apiConfig.temperature === 'number' ? apiConfig.temperature : 0.85
   );
-  // 副 API（轻量任务：生图 prompt 生成、记忆归档、情绪评估等）
-  const [localSubKey, setLocalSubKey] = useState(apiConfig.subApiKey || '');
-  const [localSubUrl, setLocalSubUrl] = useState(apiConfig.subBaseUrl || '');
+  // 副 API（轻量任务）：沿用主 API 的预设与地址/密钥，只独立保存模型与流式开关
   const [localSubModel, setLocalSubModel] = useState(apiConfig.subModel || 'gpt-4o-mini');
   const [localSubStream, setLocalSubStream] = useState<boolean>(apiConfig.subStream === true);
   const [showSubAdvanced, setShowSubAdvanced] = useState(false); // 副 API 高级（流式）折叠
@@ -427,16 +427,8 @@ const Settings: React.FC = () => {
   const [subTesting, setSubTesting] = useState(false);
   const [subTestResult, setSubTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [showSubModelModal, setShowSubModelModal] = useState(false);
-  const [subModelFilter, setSubModelFilter] = useState('');
   const [subStatusMsg, setSubStatusMsg] = useState('');
-  const [subApiPresets, setSubApiPresets] = useState<Array<{ id: string; name: string; baseUrl: string; apiKey: string; model: string }>>(() => {
-    try {
-      const saved = localStorage.getItem('os_sub_api_presets');
-      return saved ? JSON.parse(saved) : [];
-    } catch { return []; }
-  });
-  const [showSubPresetModal, setShowSubPresetModal] = useState(false);
-  const [newSubPresetName, setNewSubPresetName] = useState('');
+  const [showSubCreatePreset, setShowSubCreatePreset] = useState(false);
   const [localVisionEnabled, setLocalVisionEnabled] = useState(apiConfig.visionApi?.enabled === true);
   const [localVisionUrl, setLocalVisionUrl] = useState(apiConfig.visionApi?.baseUrl || '');
   const [localVisionKey, setLocalVisionKey] = useState(apiConfig.visionApi?.apiKey || '');
@@ -938,7 +930,7 @@ const Settings: React.FC = () => {
   const [exportUserScope, setExportUserScope] = useState<'current' | 'all'>('current');
   // 卡片内页签：备份默认打开已在用的那一侧
   const [backupTab, setBackupTab] = useState<'local' | 'cloud'>(() => cloudBackupConfig.enabled ? 'cloud' : 'local');
-  const [apiTab, setApiTab] = useState<'chat' | 'vision' | 'video' | 'imagegen' | 'decision' | 'logs'>(entry === 'vision' || entry === 'video' ? entry : 'chat');
+  const [apiTab, setApiTab] = useState<'chat' | 'sub' | 'vision' | 'video' | 'imagegen' | 'decision' | 'logs'>(entry === 'vision' || entry === 'video' ? entry : 'chat');
   const [videoFocus, setVideoFocus] = useState<CompanionVideoProvider>();
   const [voiceFocus, setVoiceFocus] = useState<{ provider?: TtsProvider }>();
   // 语音转文字列表里豆包那一行的「配置」展开没有（豆包的 Key 单独填，其余几家沿用角色语音引擎里的 Key）
@@ -1046,6 +1038,17 @@ const Settings: React.FC = () => {
       setLocalMaxTokens(apiConfig.maxTokens ?? 8000);
       setLocalTemperature(typeof apiConfig.temperature === 'number' ? apiConfig.temperature : 0.85);
   }, [apiConfig.baseUrl, apiConfig.apiKey, apiConfig.model, apiConfig.stream, apiConfig.temperature, apiConfig.maxTokens, apiConfig.apiType]);
+
+  // 旧备份里可能留有独立的副 API 地址/密钥，进入设置时对齐到主 API；模型草稿跟随持久化值
+  useEffect(() => {
+      if (apiConfig.subBaseUrl !== apiConfig.baseUrl || apiConfig.subApiKey !== apiConfig.apiKey) {
+          updateApiConfig({ subBaseUrl: apiConfig.baseUrl, subApiKey: apiConfig.apiKey });
+      }
+  }, [apiConfig.baseUrl, apiConfig.apiKey, apiConfig.subBaseUrl, apiConfig.subApiKey]);
+  useEffect(() => {
+      setLocalSubModel(apiConfig.subModel || 'gpt-4o-mini');
+      setLocalSubStream(apiConfig.subStream === true);
+  }, [apiConfig.subModel, apiConfig.subStream]);
 
   useEffect(() => {
       setLocalVisionEnabled(apiConfig.visionApi?.enabled === true);
@@ -1287,86 +1290,55 @@ const Settings: React.FC = () => {
       setPresetWriteback({ presetId: sourcePreset.id, config: nextConfig });
     }
   };
-  // 副 API：保存配置（独立于主 API 的保存按钮，方便快速存）
+  // 副 API：沿用主 API 的地址/密钥，只保存独立的模型与流式开关
   const handleSaveSubApi = () => {
-    updateApiConfig({
-      subApiKey: localSubKey,
-      subBaseUrl: localSubUrl,
-      subModel: localSubModel,
+    commitApiConfig({
+      subBaseUrl: apiConfig.baseUrl,
+      subApiKey: apiConfig.apiKey,
+      subModel: localSubModel.trim(),
       subStream: localSubStream || undefined,
     });
     setSubStatusMsg('已保存');
     setTimeout(() => setSubStatusMsg(''), 2000);
   };
-  const saveSubApiPresets = (next: typeof subApiPresets) => {
-    setSubApiPresets(next);
-    localStorage.setItem('os_sub_api_presets', JSON.stringify(next));
-  };
-  const loadSubPreset = (preset: typeof subApiPresets[number]) => {
-    setLocalSubUrl(preset.baseUrl);
-    setLocalSubKey(preset.apiKey);
-    setLocalSubModel(preset.model);
-    addToast(`已加载副 API 预设: ${preset.name}`, 'info');
-  };
-  const handleSaveSubPreset = () => {
-    if (!newSubPresetName.trim()) {
-      addToast('请输入预设名称', 'error');
-      return;
-    }
-    if (!localSubUrl.trim() || !localSubKey.trim() || !localSubModel.trim()) {
-      addToast('请先填写副 API 的 URL、KEY、MODEL', 'error');
-      return;
-    }
-    saveSubApiPresets([
-      ...subApiPresets,
-      { id: Date.now().toString(), name: newSubPresetName.trim(), baseUrl: localSubUrl, apiKey: localSubKey, model: localSubModel },
-    ]);
-    setNewSubPresetName('');
-    setShowSubPresetModal(false);
-    addToast('副 API 预设已保存', 'success');
-  };
-  const removeSubPreset = (id: string) => {
-    saveSubApiPresets(subApiPresets.filter(p => p.id !== id));
-  };
 
-  // 副 API：拉取模型列表
+  // 副 API：按主 API 的预设拉取模型列表
   const handleFetchSubModels = async () => {
-    if (!localSubUrl.trim() || !localSubKey.trim()) {
-      setSubTestResult({ success: false, message: '请先填写副 API 的 URL 和 KEY' });
+    if (!apiConfig.baseUrl.trim() || !apiConfig.apiKey.trim()) {
+      setSubTestResult({ success: false, message: '请先在「对话」页选好主 API 预设' });
       setTimeout(() => setSubTestResult(null), 3000);
       return;
     }
     setSubFetchingModels(true);
     setSubTestResult(null);
     try {
-      const baseUrl = localSubUrl.trim().replace(/\/+$/, '');
-      const res = await fetch(`${baseUrl}/models`, { headers: { 'Authorization': `Bearer ${localSubKey.trim()}` } });
+      const baseUrl = apiConfig.baseUrl.trim().replace(/\/+$/, '');
+      const res = await fetch(`${baseUrl}/models`, { headers: { 'Authorization': `Bearer ${apiConfig.apiKey.trim()}` } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const models: string[] = (data?.data || []).map((m: any) => m.id || m.name).filter((s: any) => typeof s === 'string');
+      const data = await safeResponseJson(res);
+      const models = extractModelIds(data);
       setSubModelList(models);
-      setSubTestResult({ success: true, message: `已拉取 ${models.length} 个模型` });
-      setTimeout(() => setSubTestResult(null), 3000);
-      if (models.length > 0) setShowSubModelModal(true);
+      setShowSubModelModal(true);
+      setSubFetchingModels(false);
     } catch (e: any) {
       setSubTestResult({ success: false, message: `拉取失败: ${e?.message || '未知错误'}` });
       setTimeout(() => setSubTestResult(null), 3000);
+      setSubFetchingModels(false);
     }
-    setSubFetchingModels(false);
   };
 
-  // 副 API：测试连接
+  // 副 API：测试主 API 凭据（即副 API 实际使用的连接）
   const handleTestSubConnection = async () => {
-    if (!localSubUrl.trim() || !localSubKey.trim()) {
-      setSubTestResult({ success: false, message: '请先填写副 API 的 URL 和 KEY' });
+    if (!apiConfig.baseUrl.trim() || !apiConfig.apiKey.trim()) {
+      setSubTestResult({ success: false, message: '请先在「对话」页选好主 API 预设' });
       setTimeout(() => setSubTestResult(null), 3000);
       return;
     }
     setSubTesting(true);
     setSubTestResult(null);
     try {
-      const baseUrl = localSubUrl.trim().replace(/\/+$/, '');
-      const res = await fetch(`${baseUrl}/models`, { headers: { 'Authorization': `Bearer ${localSubKey.trim()}` } });
+      const baseUrl = apiConfig.baseUrl.trim().replace(/\/+$/, '');
+      const res = await fetch(`${baseUrl}/models`, { headers: { 'Authorization': `Bearer ${apiConfig.apiKey.trim()}` } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setSubTestResult({ success: true, message: '连接成功' });
       setTimeout(() => setSubTestResult(null), 3000);
@@ -3446,7 +3418,7 @@ const Settings: React.FC = () => {
             onFocusRequest={detail => setApiTab(detail === 'logs' ? 'logs' : 'chat')}
         >
             <SettingsTabs prefix="settings-api" label="API 类型" selected={apiTab} onSelect={setApiTab}
-                tabs={[{ id: 'chat', label: '对话' }, { id: 'vision', label: '识图' }, { id: 'video', label: '视频理解' }, { id: 'imagegen', label: '生图' }, { id: 'decision', label: '决策模型' }, { id: 'logs', label: 'API 调用记录' }]}>
+                tabs={[{ id: 'chat', label: '对话' }, { id: 'sub', label: '副 API' }, { id: 'vision', label: '识图' }, { id: 'video', label: '视频理解' }, { id: 'imagegen', label: '生图' }, { id: 'decision', label: '决策模型' }, { id: 'logs', label: 'API 调用记录' }]}>
             {apiTab === 'chat' ? (
               <div className="api-connection-compact">
                 <ApiSlotEditor
@@ -3470,170 +3442,146 @@ const Settings: React.FC = () => {
                 <p className="text-xs text-slate-500 leading-relaxed break-words pl-1">
                   当前使用独立模型的角色为：{characters.filter(c => c.dialogueApi).map(c => c.name).join('、') || '暂无'}
                 </p>
+              </div>
+            ) : apiTab === 'sub' ? (
+              <div className="api-connection-compact space-y-4">
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  副 API 用于轻量任务（生图 prompt 生成、记忆归档、情绪评估、番外、来信等）。它与主 API 共用同一套预设——地址和密钥都跟着主 API 走，不用重复填写，只挑一个便宜的小模型即可。
+                </p>
 
-                {/* 副 API 配置 — 轻量任务（生图 prompt、记忆归档、情绪评估等） */}
-                <div className="mt-5 pt-4 border-t border-slate-100">
-                    <div className="flex items-center justify-between mb-3 pl-1">
-                        <div className="flex items-center gap-2">
-                            <div className="p-1.5 bg-amber-100/50 rounded-lg text-amber-600">
-                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-3.5 h-3.5">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M17.25 6.75 22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3-4.5 16.5" />
-                                </svg>
-                            </div>
-                            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">副 API（轻量任务）</label>
-                        </div>
-                        <button
-                            onClick={() => setShowSubPresetModal(true)}
-                            className="text-[10px] bg-amber-50 text-amber-600 px-2.5 py-1 rounded-full font-bold shadow-sm active:scale-95 transition-transform"
-                        >
-                            保存为预设
-                        </button>
+                {/* 主 API 预设：和「对话」页完全同一套，点选即切换，新建预设也走主 API 的同一套流程 */}
+                <div className="rounded-2xl border border-slate-200/70 bg-white/60 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-[11px] font-bold tracking-[0.12em] text-slate-500">沿用主 API 预设</h4>
+                    <button
+                      type="button"
+                      onClick={() => setShowSubCreatePreset(true)}
+                      className="inline-flex min-h-[32px] items-center px-1 text-xs font-bold text-primary-text active:opacity-70"
+                    >
+                      新建预设
+                    </button>
+                  </div>
+                  <ApiPresetPicker presets={apiPresets} activePresetId={activePresetId} label="当前主 API 预设">{(preset, close) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="api-preset-option"
+                      aria-pressed={activePresetId === preset.id}
+                      onClick={() => { applyPreset(preset); close(); }}
+                    >
+                      <span className="api-preset-name">{preset.name}</span>
+                      {activePresetId === preset.id && <span className="api-preset-selected">✓<span className="sr-only">使用中</span></span>}
+                    </button>
+                  )}</ApiPresetPicker>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200/70 px-3 py-2 text-[11px] text-slate-500 space-y-1">
+                    <div className="font-mono break-all">地址：{apiConfig.baseUrl || '未设置（请先到「对话」页新建预设）'}</div>
+                    <div>密钥：{apiConfig.apiKey ? '与主 API 一致（已同步）' : '未设置'}</div>
+                  </div>
+                </div>
+
+                {/* 副 API 独立模型 */}
+                <div className="space-y-2.5 pl-1">
+                  <div>
+                    <label className="text-[10px] text-slate-400 font-bold block mb-1 tracking-wider">副 API 模型</label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={localSubModel}
+                        onChange={e => setLocalSubModel(e.target.value)}
+                        placeholder="gpt-4o-mini"
+                        className="flex-1 h-9 rounded-xl bg-slate-50 border border-slate-200 px-3 text-xs text-slate-700 focus:outline-none focus:border-amber-300 focus:ring-2 focus:ring-amber-100 transition-all"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleFetchSubModels}
+                        disabled={subFetchingModels}
+                        className="h-9 px-3 rounded-xl bg-amber-50 text-amber-600 text-xs font-bold active:scale-95 transition-all hover:bg-amber-100 disabled:opacity-50 flex items-center gap-1"
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className={`w-3.5 h-3.5 ${subFetchingModels ? 'animate-spin' : ''}`}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
+                        </svg>
+                        <span>{subFetchingModels ? '拉取中…' : '选择模型'}</span>
+                      </button>
                     </div>
-
-                    {/* 副 API 预设列表 */}
-                    {subApiPresets.length > 0 && (
-                        <div className="mb-3 pl-1">
-                            <label className="text-[10px] font-bold text-amber-500/80 uppercase tracking-widest mb-1.5 block">副 API 预设</label>
-                            <div className="flex gap-1.5 flex-wrap">
-                                {subApiPresets.map(preset => (
-                                    <div key={preset.id} className="flex items-center bg-amber-50/60 border border-amber-200/60 rounded-lg pl-2.5 pr-1 py-1">
-                                        <span onClick={() => loadSubPreset(preset)} className="text-[11px] font-medium text-amber-700 cursor-pointer hover:text-amber-900 mr-1.5">{preset.name}</span>
-                                        <button onClick={() => removeSubPreset(preset.id)} className="p-0.5 rounded-full text-amber-300 hover:bg-red-50 hover:text-red-400 transition-colors">
-                                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-3 h-3"><path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z" /></svg>
-                                        </button>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
+                    {subModelList.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowSubModelModal(true)}
+                        className="mt-1.5 text-[10px] text-amber-500 hover:text-amber-600 font-medium"
+                      >
+                        📋 已缓存 {subModelList.length} 个模型，点此重新选择
+                      </button>
                     )}
-
-                    <p className="text-[10px] text-slate-400 mb-3 leading-relaxed pl-1">
-                        副 API 用于轻量任务（如生图 prompt 生成、记忆归档、情绪评估等），建议使用便宜的小模型（gpt-4o-mini），与主聊天 API 分开。
-                    </p>
-
-                    <div className="space-y-2.5 pl-1">
-                        <div>
-                            <label className="text-[10px] text-slate-400 font-bold block mb-1 tracking-wider">URL</label>
-                            <input
-                                type="text"
-                                value={localSubUrl}
-                                onChange={e => setLocalSubUrl(e.target.value)}
-                                placeholder="https://你的中转站/v1"
-                                className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 px-3 text-xs text-slate-700 focus:outline-none focus:border-amber-300 focus:ring-2 focus:ring-amber-100 transition-all"
-                            />
-                        </div>
-                        <div>
-                            <label className="text-[10px] text-slate-400 font-bold block mb-1 tracking-wider">KEY</label>
-                            <input
-                                type="password"
-                                value={localSubKey}
-                                onChange={e => setLocalSubKey(e.target.value)}
-                                placeholder="sk-..."
-                                className="w-full h-9 rounded-xl bg-slate-50 border border-slate-200 px-3 text-xs text-slate-700 focus:outline-none focus:border-amber-300 focus:ring-2 focus:ring-amber-100 transition-all"
-                            />
-                        </div>
-                        <div>
-                            <label className="text-[10px] text-slate-400 font-bold block mb-1 tracking-wider">MODEL</label>
-                            <div className="flex items-center gap-2">
-                                <input
-                                    type="text"
-                                    value={localSubModel}
-                                    onChange={e => setLocalSubModel(e.target.value)}
-                                    placeholder="gpt-4o-mini"
-                                    className="flex-1 h-9 rounded-xl bg-slate-50 border border-slate-200 px-3 text-xs text-slate-700 focus:outline-none focus:border-amber-300 focus:ring-2 focus:ring-amber-100 transition-all"
-                                />
-                                <button
-                                    type="button"
-                                    onClick={handleFetchSubModels}
-                                    disabled={subFetchingModels}
-                                    className="h-9 px-3 rounded-xl bg-amber-50 text-amber-600 text-xs font-bold active:scale-95 transition-all hover:bg-amber-100 disabled:opacity-50 flex items-center gap-1"
-                                >
-                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className={`w-3.5 h-3.5 ${subFetchingModels ? 'animate-spin' : ''}`}>
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
-                                    </svg>
-                                    <span>刷新模型</span>
-                                </button>
-                            </div>
-                            {subModelList.length > 0 && (
-                                <button
-                                    type="button"
-                                    onClick={() => setShowSubModelModal(true)}
-                                    className="mt-1.5 text-[10px] text-amber-500 hover:text-amber-600 font-medium"
-                                >
-                                    📋 已缓存 {subModelList.length} 个模型，点此重新选择
-                                </button>
-                            )}
-                        </div>
-                        {/* 高级（流式）— 默认折叠，灰色低调 */}
-                        <div className="pt-0.5">
-                            <button
-                                type="button"
-                                onClick={() => setShowSubAdvanced(v => !v)}
-                                className="text-[10px] text-slate-300 hover:text-slate-400 transition-colors flex items-center gap-1 pl-0.5 active:scale-95"
-                            >
-                                <span>高级（不建议修改）</span>
-                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className={`w-2.5 h-2.5 transition-transform ${showSubAdvanced ? 'rotate-180' : ''}`}>
-                                    <path fillRule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
-                                </svg>
-                            </button>
-                            {showSubAdvanced && (
-                                <div className="mt-2 pl-2 border-l-2 border-slate-100 space-y-2 py-1.5">
-                                    <p className="text-[10px] text-slate-300 leading-relaxed">
-                                        默认即可。若番外/长任务在手机上容易失败，可打开流式（需你的中转站支持 stream；不支持时不影响）。
-                                    </p>
-                                    <div className="flex items-center justify-between">
-                                        <div>
-                                            <span className="text-[10px] text-slate-400">流式输出 (Stream)</span>
-                                            <p className="text-[9px] text-slate-300 mt-0.5">长生成更稳；接口不支持时自动回退</p>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => setLocalSubStream(v => !v)}
-                                            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${localSubStream ? 'bg-amber-400' : 'bg-slate-200'}`}
-                                        >
-                                            <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${localSubStream ? 'translate-x-4' : 'translate-x-0.5'}`} />
-                                        </button>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                        <button
+                  </div>
+                  {/* 高级（流式）— 默认折叠，灰色低调 */}
+                  <div className="pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowSubAdvanced(v => !v)}
+                      className="text-[10px] text-slate-300 hover:text-slate-400 transition-colors flex items-center gap-1 pl-0.5 active:scale-95"
+                    >
+                      <span>高级（不建议修改）</span>
+                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className={`w-2.5 h-2.5 transition-transform ${showSubAdvanced ? 'rotate-180' : ''}`}>
+                        <path fillRule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
+                      </svg>
+                    </button>
+                    {showSubAdvanced && (
+                      <div className="mt-2 pl-2 border-l-2 border-slate-100 space-y-2 py-1.5">
+                        <p className="text-[10px] text-slate-300 leading-relaxed">
+                          默认即可。若番外/长任务在手机上容易失败，可打开流式（需你的中转站支持 stream；不支持时不影响）。
+                        </p>
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <span className="text-[10px] text-slate-400">流式输出 (Stream)</span>
+                            <p className="text-[9px] text-slate-300 mt-0.5">长生成更稳；接口不支持时自动回退</p>
+                          </div>
+                          <button
                             type="button"
-                            onClick={handleTestSubConnection}
-                            disabled={subTesting}
-                            className="w-full h-9 rounded-xl bg-amber-50 text-amber-600 text-xs font-bold active:scale-95 transition-all hover:bg-amber-100 disabled:opacity-50 flex items-center justify-center gap-1.5 mt-1"
-                        >
-                            {subTesting ? (
-                                <>
-                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 animate-spin">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
-                                    </svg>
-                                    <span>测试中…</span>
-                                </>
-                            ) : subTestResult ? (
-                                subTestResult.success ? (
-                                    <span className="text-emerald-600">✓ {subTestResult.message}</span>
-                                ) : (
-                                    <span className="text-red-500">✗ {subTestResult.message}</span>
-                                )
-                            ) : (
-                                <>
-                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-3.5 h-3.5">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-                                    </svg>
-                                    <span>测试连接</span>
-                                </>
-                            )}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleSaveSubApi}
-                            className="w-full h-9 rounded-xl text-white text-xs font-bold active:scale-95 transition-all shadow-sm mt-2"
-                            style={{ background: 'linear-gradient(135deg, #f59e0b, #d97706)' }}
-                        >
-                            {subStatusMsg || '保存副 API 配置'}
-                        </button>
-                    </div>
+                            onClick={() => setLocalSubStream(v => !v)}
+                            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${localSubStream ? 'bg-amber-400' : 'bg-slate-200'}`}
+                          >
+                            <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${localSubStream ? 'translate-x-4' : 'translate-x-0.5'}`} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleTestSubConnection}
+                    disabled={subTesting}
+                    className="w-full h-9 rounded-xl bg-amber-50 text-amber-600 text-xs font-bold active:scale-95 transition-all hover:bg-amber-100 disabled:opacity-50 flex items-center justify-center gap-1.5 mt-1"
+                  >
+                    {subTesting ? (
+                      <>
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5 animate-spin">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
+                        </svg>
+                        <span>测试中…</span>
+                      </>
+                    ) : subTestResult ? (
+                      subTestResult.success ? (
+                        <span className="text-emerald-600">✓ {subTestResult.message}</span>
+                      ) : (
+                        <span className="text-red-500">✗ {subTestResult.message}</span>
+                      )
+                    ) : (
+                      <>
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-3.5 h-3.5">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+                        </svg>
+                        <span>测试连接</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveSubApi}
+                    className="w-full h-9 rounded-xl text-white text-xs font-bold active:scale-95 transition-all shadow-sm mt-2"
+                    style={{ background: 'linear-gradient(135deg, #f59e0b, #d97706)' }}
+                  >
+                    {subStatusMsg || '保存副 API 模型'}
+                  </button>
                 </div>
               </div>
             ) : apiTab === 'video' ? <div data-companion-video>
@@ -4681,83 +4629,31 @@ const Settings: React.FC = () => {
           </div>
       </Modal>
 
-      {/* 副 API 模型选择 Modal */}
+      {/* 副 API 模型选择 Modal：与主 API 新建预设同款 ModelPicker */}
       <Modal isOpen={showSubModelModal} title="选择副 API 模型" onClose={() => setShowSubModelModal(false)}>
           <div className="space-y-3 p-1">
-              <div className="flex gap-2">
-                  <input
-                      type="text"
-                      value={localSubModel}
-                      onChange={(e) => setLocalSubModel(e.target.value)}
-                      placeholder="手动输入模型名称..."
-                      className="flex-1 bg-white/50 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:outline-amber-300 focus:bg-white transition-all"
-                  />
-                  <button
-                      onClick={() => setShowSubModelModal(false)}
-                      className="px-4 py-2.5 text-white text-sm font-bold rounded-xl active:scale-95 transition-all"
-                      style={{ background: 'linear-gradient(135deg, #f59e0b, #d97706)' }}
-                  >
-                      确定
-                  </button>
-              </div>
-              {subModelList.length > 0 && (
-                  <div className="relative">
-                      <input
-                          type="text"
-                          value={subModelFilter}
-                          onChange={(e) => setSubModelFilter(e.target.value)}
-                          placeholder={`🔍 搜索 ${subModelList.length} 个模型...`}
-                          className="w-full bg-slate-50 border border-slate-200/60 rounded-xl px-4 py-2 text-xs focus:outline-amber-300 focus:bg-white transition-all"
-                      />
-                      {subModelFilter && (
-                          <button onClick={() => setSubModelFilter('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 text-xs px-2">×</button>
-                      )}
-                  </div>
-              )}
-              <div className="max-h-[40vh] overflow-y-auto no-scrollbar space-y-2">
-                  {subModelList.length === 0 ? (
-                      <div className="text-center text-xs text-slate-400 py-6">还没有模型列表。请先点"刷新模型"从中转站拉取。</div>
-                  ) : subModelList.filter(m => !subModelFilter || m.toLowerCase().includes(subModelFilter.toLowerCase())).length === 0 ? (
-                      <div className="text-center text-xs text-slate-400 py-6">没有匹配的模型</div>
-                  ) : (
-                      subModelList.filter(m => !subModelFilter || m.toLowerCase().includes(subModelFilter.toLowerCase())).map(m => {
-                          const selected = m === localSubModel;
-                          return (
-                              <button
-                                  key={m}
-                                  onClick={() => setLocalSubModel(m)}
-                                  className={`w-full text-left px-4 py-2.5 rounded-xl text-sm font-mono transition-all active:scale-[0.98] ${selected
-                                      ? 'text-white shadow-md'
-                                      : 'bg-slate-50 text-slate-700 hover:bg-amber-50 border border-slate-200/60'}`}
-                                  style={selected ? { background: 'linear-gradient(135deg, #f59e0b, #d97706)' } : {}}
-                              >
-                                  <div className="flex items-center justify-between">
-                                      <span className="truncate">{m}</span>
-                                      {selected && <span className="text-xs">✓</span>}
-                                  </div>
-                              </button>
-                          );
-                      })
-                  )}
-              </div>
+              <ModelPicker
+                  availableModels={subModelList}
+                  localModel={localSubModel}
+                  setLocalModel={setLocalSubModel}
+                  confirmModelPicker={model => { setLocalSubModel(model); setShowSubModelModal(false); }}
+              />
+              <button type="button" onClick={() => setShowSubModelModal(false)} className="mt-4 w-full py-3 bg-slate-100 text-slate-500 font-bold rounded-2xl">关闭</button>
           </div>
       </Modal>
 
-      {/* 副 API 预设 Modal */}
-      <Modal isOpen={showSubPresetModal} title="保存副 API 预设" onClose={() => setShowSubPresetModal(false)} footer={<button onClick={handleSaveSubPreset} className="w-full py-3 bg-amber-500 text-white font-bold rounded-2xl">保存</button>}>
-          <div className="space-y-2">
-              <label className="text-[10px] font-bold text-slate-400 uppercase">预设名称 (例如: GPT-4o-mini 备用)</label>
-              <input
-                  value={newSubPresetName}
-                  onChange={e => setNewSubPresetName(e.target.value)}
-                  onKeyDown={e => e.key === 'Enter' && handleSaveSubPreset()}
-                  className="w-full bg-slate-100 rounded-xl px-4 py-3 text-sm focus:outline-amber-300"
-                  autoFocus
-                  placeholder="Name..."
-              />
-              <p className="text-[10px] text-slate-400">将保存当前填写的副 API URL、KEY、MODEL。点预设名可一键切换。</p>
-          </div>
-      </Modal>
+      {/* 副 API 里新建预设：与主 API 的「新建预设」完全同一套弹窗，创建后即成为主 API 预设并生效 */}
+      <ApiPresetEditorModal
+          isOpen={showSubCreatePreset}
+          mode="create"
+          initialConfig={pickDialogueApi(apiConfig)}
+          source="设置页"
+          onClose={() => setShowSubCreatePreset(false)}
+          onCreatedPreset={(created) => {
+              setShowSubCreatePreset(false);
+              applyPreset(created);
+          }}
+      />
       {showSupport && packageHas('tipping') && <React.Suspense fallback={
           <section className="sully-support support-page" aria-label="打赏 Sully" onKeyDown={event => {
               if (event.key === 'Escape') { event.stopPropagation(); setShowSupport(false); }
