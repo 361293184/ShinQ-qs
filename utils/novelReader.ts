@@ -9,6 +9,8 @@
  *
  * 功能：书架 / txt·epub 导入 / Gutenberg 公版书搜索 / 翻译(长按选中) /
  *       生词本 / 学习模式 / 皮肤 / 字号 / AI 共读上下文。
+ *
+ * 分页：每页最多 1000 字，章节之间自动衔接（见 splitPassages）。
  */
 
 import type { NovelReaderBook } from '../types';
@@ -70,7 +72,6 @@ export const SKINS = [
 
 const GUTENDEX_API = 'https://gutendex.com/books/?search=';
 const CORS_PROXY = 'https://proxy.cors.sh/';
-const MAX_CHARS = 500;
 const TRANS_MAX = 500;
 
 export const VERSION = 'v9.2.7-sully';
@@ -383,33 +384,148 @@ export function genId(p: string): string {
   return (p || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 }
 
-/* ========== 分段（保留原算法） ========== */
-export function splitPassages(text: string): string[] {
-  const raw = text.split(/\n\s*\n/);
-  const result: string[] = [];
-  let buffer = '';
-  for (let ri = 0; ri < raw.length; ri++) {
-    const p = (raw[ri] || '').trim();
-    if (!p) continue;
-    if (p.length > MAX_CHARS) {
-      if (buffer) { result.push(buffer); buffer = ''; }
-      const sentences = p.match(/[^。！？\n…」』]+[。！？\n…」』]*/g) || [p];
-      let chunk = '';
-      for (let si = 0; si < sentences.length; si++) {
-        if ((chunk + sentences[si]).length > MAX_CHARS && chunk) {
-          result.push(chunk); chunk = sentences[si];
-        } else { chunk += sentences[si]; }
-      }
-      if (chunk) result.push(chunk);
-    } else if ((buffer + '\n' + p).length > MAX_CHARS) {
-      if (buffer) result.push(buffer);
-      buffer = p;
+/* ========== 分页 ========== */
+
+/**
+ * 一页最多多少字。
+ *
+ * 之前是 500，段落按整块装页，一段 300 字就单独占一页，翻起来很碎。
+ * 现在改成流式填充：一页尽量装到 1000 字，段落允许跨页断开（断点优先落在句末）。
+ */
+const MAX_CHARS = 1000;
+
+/**
+ * 章节标题的识别。
+ *
+ * 只认「整行都是标题」的情况，正文里提到「第 3 章」不会误判。长度上限是保险：
+ * 有一行正文恰好以「第一章」开头又写了很长一段，整行匹配就太宽了。
+ */
+const CHAPTER_TITLE_RE = /^(?:第\s*[0-9零一二三四五六七八九十百千万两]+\s*[章节回卷篇部集].{0,28}|序章|序言|楔子|引子|前言|尾声|后记|终章|番外.{0,20}|Chapter\s+[0-9IVXLCDM]+.{0,28})$/i;
+
+/** 全角空格在很多 txt 里是缩进用的，比较章节标题前先换成普通空格。 */
+function normalizeLine(line: string): string {
+  return line.replace(/　/g, ' ').trim();
+}
+
+function isChapterTitle(line: string): boolean {
+  const s = normalizeLine(line);
+  if (!s || s.length > 40) return false;
+  return CHAPTER_TITLE_RE.test(s);
+}
+
+/** 一章：标题（可能没有）+ 正文。 */
+interface RawChapter {
+  title: string;
+  body: string;
+}
+
+/**
+ * 按章节标题把全文切开。
+ *
+ * 没有章节标题的书不会切——整本算一章，分页退化成纯按字数流式填充，
+ * 跟以前的观感一致。
+ */
+function splitIntoChapters(text: string): RawChapter[] {
+  const lines = text.split(/\r?\n/);
+  const chapters: RawChapter[] = [];
+  let title = '';
+  let body: string[] = [];
+
+  const flush = () => {
+    const joined = body.join('\n').trim();
+    if (title || joined) chapters.push({ title, body: joined });
+    title = '';
+    body = [];
+  };
+
+  for (const line of lines) {
+    if (isChapterTitle(line)) {
+      flush();
+      title = normalizeLine(line);
     } else {
-      buffer = buffer ? buffer + '\n' + p : p;
+      body.push(line);
     }
   }
-  if (buffer) result.push(buffer);
-  return result.length > 0 ? result : [text];
+  flush();
+  return chapters;
+}
+
+/**
+ * 在 room 个字以内找切点。
+ *
+ * 优先落在句末标点后（读起来不打断）；实在找不到就硬切。
+ * 但切点太靠前会浪费一页，所以低于四成时宁可硬切。
+ */
+function findCut(text: string, room: number): number {
+  if (room <= 0) return 0;
+  const slice = text.slice(0, room);
+  const re = /[。！？…；\n]/g;
+  let cut = -1;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(slice)) !== null) {
+    cut = m.index + 1;
+  }
+  if (cut >= Math.floor(room * 0.4)) return cut;
+  return room;
+}
+
+/**
+ * 章节标题后面至少要留出这么多字。
+ *
+ * 章节衔接的前提是「短章接下一章」，这必然让下一章的标题出现在页中。但标题
+ * 孤零零吊在页尾（后面只剩几十个字就翻页）很难看，所以标题后如果连这点内容
+ * 都放不下，就让标题另起一页、落在页首。
+ */
+const MIN_HEADROOM = 120;
+
+/**
+ * 把整本书切成「页」。
+ *
+ * 两件事：
+ *   1. 每页最多 MAX_CHARS（1000）字，段落允许跨页断开，断点优先落在句末。
+ *   2. 章节之间不主动断开：一章写完这页还有位置，就把下一章接上来。
+ *      之前一章只有几百字就单独占一页，翻起来全是半页空白；现在短章会跟下一章拼在一页，
+ *      页脚还能看到章节标题，读起来是连贯的。
+ *
+ * 章节标题本身当作不可切断的一块：放不下就换页，让它落在页首。
+ */
+export function splitPassages(text: string): string[] {
+    const pages: string[] = [];
+    let cur = '';
+
+    const flush = () => {
+        if (cur) { pages.push(cur); cur = ''; }
+    };
+
+    for (const chapter of splitIntoChapters(text)) {
+        if (chapter.title) {
+            const need = chapter.title.length + (cur ? 1 : 0);
+            const headroom = MAX_CHARS - cur.length - need;
+            // 放不下，或者放下去后面剩不到一点内容：另起一页，让标题落在页首
+            if (cur && (headroom < 0 || headroom < MIN_HEADROOM)) flush();
+            cur += (cur ? '\n' : '') + chapter.title;
+        }
+
+    const paragraphs = chapter.body.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+    for (const paragraph of paragraphs) {
+      let rest = paragraph;
+      while (rest.length) {
+        const overhead = cur ? 1 : 0;      // 与已有内容之间要加一个换行
+        const room = MAX_CHARS - cur.length - overhead;
+        if (room <= 0) { flush(); continue; }
+        if (rest.length <= room) {
+          cur += (overhead ? '\n' : '') + rest;
+          break;
+        }
+        const cut = findCut(rest, room);
+        cur += (overhead ? '\n' : '') + rest.slice(0, cut);
+        rest = rest.slice(cut);
+        flush();
+      }
+    }
+  }
+  flush();
+  return pages.length > 0 ? pages : [text];
 }
 
 /* ========== 文件读取（txt，UTF-8/GBK 兜底） ========== */

@@ -119,3 +119,89 @@ it('删书会真的从库里删掉，下一次打开不会又冒出来', async (
     const reopened = await import('./novelReader');
     expect(await reopened.loadBooks()).toEqual([]);
 });
+
+/* ========== 分页（每页 1000 字 + 章节衔接） ========== */
+
+/** 造一段指定长度的中文正文，句号结尾，保证切点能落在句末。 */
+function makeParagraph(length: number, seed = '甲'): string {
+  const unit = `${seed}。`;
+  const count = Math.max(1, Math.floor(length / unit.length));
+  return unit.repeat(count);
+}
+
+it('每页不超过 1000 字，且不会因为段落短就浪费一页', async () => {
+    const mod = await import('./novelReader');
+    // 20 个段落，每段 80 字：旧实现（500 字上限、段落原子）会切成 4 页，
+    // 新实现应当流式填充到接近 1000 字一页。
+    const text = Array.from({ length: 20 }, (_, i) => makeParagraph(80, '甲乙丙丁戊己庚辛壬癸'[i])).join('\n\n');
+
+    const pages = mod.splitPassages(text);
+
+    expect(pages.length).toBeGreaterThan(1);
+    for (const page of pages) {
+      expect(page.length).toBeLessThanOrEqual(1000);
+    }
+    // 全文都要在，别把内容切丢了
+    expect(pages.join('').replace(/\n/g, '')).toContain(makeParagraph(80).slice(0, 10));
+});
+
+it('章节字数不够一页时，把下一章接在同一页后面', async () => {
+    const mod = await import('./novelReader');
+    const chapter1 = '第一章 起点\n\n' + makeParagraph(300, '甲');
+    const chapter2 = '第二章 继续\n\n' + makeParagraph(300, '乙');
+    const chapter3 = '第三章 收尾\n\n' + makeParagraph(2000, '丙');
+
+    const pages = mod.splitPassages(chapter1 + '\n\n' + chapter2 + '\n\n' + chapter3);
+
+    // 第一页应当同时含有第一、二章的标题——短章被拼进同一页
+    expect(pages[0]).toContain('第一章 起点');
+    expect(pages[0]).toContain('第二章 继续');
+    // 第二章的内容也没被单独挤成一页
+    expect(pages[0]).toContain('甲');
+    expect(pages[0]).toContain('乙');
+    // 第三章太长，会跨页，但每页仍在 1000 字以内
+    expect(pages.length).toBeGreaterThan(1);
+    for (const page of pages) {
+      expect(page.length).toBeLessThanOrEqual(1000);
+    }
+});
+
+it('章节标题落在页首，不会被切在页尾', async () => {
+    const mod = await import('./novelReader');
+    // 第一章正文长到几乎占满一页，第二章标题必然被推到下一页
+    const text = '第一章 甲\n\n' + makeParagraph(950, '甲')
+        + '\n\n第二章 乙\n\n' + makeParagraph(100, '乙');
+
+    const pages = mod.splitPassages(text);
+
+    const secondChapterPage = pages.findIndex(p => p.includes('第二章 乙'));
+    expect(secondChapterPage).toBeGreaterThan(0);
+    expect(pages[secondChapterPage].startsWith('第二章 乙')).toBe(true);
+});
+
+it('没有章节标题的书照样按字数分页', async () => {
+    const mod = await import('./novelReader');
+    const text = Array.from({ length: 30 }, (_, i) => makeParagraph(70, '甲乙丙丁戊己庚辛壬癸'[i % 10])).join('\n\n');
+
+    const pages = mod.splitPassages(text);
+
+    expect(pages.length).toBeGreaterThan(1);
+    for (const page of pages) {
+        expect(page.length).toBeLessThanOrEqual(1000);
+    }
+    // 全文内容不丢
+    const joined = pages.join('').replace(/\n/g, '');
+    expect(joined.length).toBe(text.replace(/\n/g, '').length);
+});
+
+it('正文里提到「第 N 章」不会被误当成章节标题', async () => {
+    const mod = await import('./novelReader');
+    const text = '第一章 真的标题\n\n' + makeParagraph(200, '甲')
+        + '\n\n他提到第 3 章的内容，于是又说了几句。';
+
+    const pages = mod.splitPassages(text);
+
+    // 只识别出一个真章节，整本书算一章
+    expect(pages[0]).toContain('第一章 真的标题');
+    expect(pages[0]).toContain('他提到第 3 章的内容');
+});

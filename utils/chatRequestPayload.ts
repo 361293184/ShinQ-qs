@@ -139,6 +139,8 @@ export interface BuildChatPayloadInput {
     novelReader?: {
         bookTitle: string;
         passage: string;
+        /** 上一页的末尾。一页最多 1000 字，跨页时角色得知道上文才接得上话。 */
+        prevPassage?: string;
         learnMode: 0 | 1 | 2;
         recentVocab: { src: string; trans: string }[];
     } | null;
@@ -572,9 +574,13 @@ export async function buildChatRequestPayload(input: BuildChatPayloadInput): Pro
         }
     }
 
-    // ── 小说共读上下文（阅读器当前段落 + 学习模式 + 最近生词） ──
+    // ── 小说共读上下文（阅读器当前页 + 上一页末尾 + 学习模式 + 最近生词） ──
     if (novelReader && novelReader.passage && novelReader.bookTitle) {
-        const passage = novelReader.passage.slice(0, 600);
+        // 一页最多 1000 字，得整页给角色，截一半会让它跟你翻到的对不上。
+        const passage = novelReader.passage.slice(0, 1200);
+        // 跨页时补上一页的末尾：否则角色只知道当前页，说不出「刚才那句」指的是什么。
+        const prev = (novelReader.prevPassage || '').trim();
+        const prevBlock = prev ? `\n（上一页读到的最后一段：${prev.slice(-400)}）\n` : '';
         const learnDesc = novelReader.learnMode === 0 ? ''
             : novelReader.learnMode === 1
                 ? '（学习模式：被动复习——聊天中自然地使用生词本里的词，不刻意提问）'
@@ -584,7 +590,7 @@ export async function buildChatRequestPayload(input: BuildChatPayloadInput): Pro
         const vocabBlock = novelReader.learnMode !== 0 && recentVocab.length > 0
             ? `\n最近生词：${recentVocab.slice(0, 15).map(v => `${v.src}(${v.trans})`).join('、')}`
             : '';
-        volatileTail += `\n\n[小说共读] 你正在和用户一起读《${novelReader.bookTitle}》，当前内容：\n${passage}${learnDesc}${vocabBlock}\n（和用户自然地讨论这一段；不要复述整个段落。）`;
+        volatileTail += `\n\n[小说共读] 你正在和用户一起读《${novelReader.bookTitle}》，当前内容：\n${prevBlock}${passage}${learnDesc}${vocabBlock}\n（和用户自然地讨论这一段；不要复述整个段落。）`;
     }
 
     // 「关于对方的表达」+「回到你自己」必须是易变尾段的最后内容：修复旧版把双语/HTML/

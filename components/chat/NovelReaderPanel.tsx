@@ -30,7 +30,7 @@ interface NovelReaderPanelProps {
   charName: string;
   onClose: () => void;
   /** 传 null 表示「没有在读的书」——父组件必须据此清掉共读上下文。 */
-  onContextChange: (ctx: { bookTitle: string; passage: string; learnMode: 0 | 1 | 2; recentVocab: VocabEntry[] } | null) => void;
+  onContextChange: (ctx: { bookTitle: string; passage: string; prevPassage?: string; learnMode: 0 | 1 | 2; recentVocab: VocabEntry[] } | null) => void;
 }
 
 type View = 'shelf' | 'reader' | 'vocab' | 'search';
@@ -120,16 +120,18 @@ const NovelReaderPanel: React.FC<NovelReaderPanelProps> = ({ charName, onClose, 
   useEffect(() => saveLearnMode(learnMode), [learnMode]);
   useEffect(() => saveGeom(geom), [geom]);
 
-  // AI 共读上下文上报（当前段落 + 最近生词 + 学习模式）。
+  // AI 共读上下文上报（当前页 + 上一页末尾 + 最近生词 + 学习模式）。
   // 没有在读的书时必须上报 null：否则父组件的 ref 会一直留着上一本书，
   // 关掉阅读器后角色还在「和你一起读」。
   useEffect(() => {
     if (!curBook) { onContextChange(null); return; }
     const passage = curBook.passages[idx] || '';
+    // 上一页的末尾：跨页时角色得知道上文，否则接不上「刚才那句」
+    const prevPassage = idx > 0 ? (curBook.passages[idx - 1] || '') : '';
     // 生词优先取当前这本书的，不够 15 个再用其他书的补
     const sameBook = vocab.filter(v => v.bookId === curBook.id);
     const recentVocab = (sameBook.length > 0 ? sameBook : vocab).slice(0, 15);
-    onContextChange({ bookTitle: curBook.title, passage, learnMode, recentVocab });
+    onContextChange({ bookTitle: curBook.title, passage, prevPassage, learnMode, recentVocab });
   }, [curBook, idx, vocab, learnMode, onContextChange]);
 
   // 面板卸载（关掉阅读器 / 切走角色）时清掉上下文
@@ -478,7 +480,7 @@ const NovelReaderPanel: React.FC<NovelReaderPanelProps> = ({ charName, onClose, 
             <div className="h-full bg-amber-500" style={{ width: `${curBook.passages.length > 1 ? ((idx + 1) / curBook.passages.length) * 100 : 0}%` }} />
           </div>
           <div className="flex items-center justify-between mt-1 text-[10px]">
-            <span>第 {idx + 1} / {curBook.passages.length} 段</span>
+            <span>第 {idx + 1} / {curBook.passages.length} 页</span>
             <div className="flex items-center gap-1">
               <button onClick={() => setProgress(p => ({ ...p, [curBook.id]: Math.max(0, idx - 1) }))} style={iconBtn}><ArrowLeft size={14} /></button>
               <button onClick={() => setProgress(p => ({ ...p, [curBook.id]: Math.min(curBook.passages.length - 1, idx + 1) }))} style={iconBtn}><ArrowRight size={14} /></button>
@@ -550,8 +552,8 @@ function ShelfView(props: {
             <div className="flex-1 min-w-0">
               <div className="text-xs font-bold truncate" style={{ color: panelFg }}>{b.title}</div>
               <div className="text-[10px]" style={{ color: subFg }}>
-                {b.passages.length} 段 · {b.source === 'online' ? '🌐 在线' : '📄 本地'}
-                {(props.progress[b.id] || 0) > 0 && ` · 读到第 ${Math.min((props.progress[b.id] || 0) + 1, b.passages.length)} 段`}
+                {b.passages.length} 页 · {b.source === 'online' ? '🌐 在线' : '📄 本地'}
+                {(props.progress[b.id] || 0) > 0 && ` · 读到第 ${Math.min((props.progress[b.id] || 0) + 1, b.passages.length)} 页`}
               </div>
             </div>
             <button onClick={() => props.onOpen(b.id)} className="px-2.5 py-1 rounded-md text-[10px] font-bold" style={{ background: '#f59e0b', color: '#fff' }}>阅读</button>

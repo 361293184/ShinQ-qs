@@ -476,7 +476,7 @@ interface UseChatAIProps {
     /** 瑞幸聊天点单模式 (点"瑞一杯"激活): 角色直接调真实 8 工具 + 注入定位/提示词 */
     luckinChatRef?: MutableRefObject<import('../utils/luckinToolBridge').LuckinChatState | undefined>;
     /** 小说共读阅读器状态 ref（当前段落 + 学习模式 + 最近生词）：开启时注入 system prompt 让角色一起读 */
-    novelReaderRef?: MutableRefObject<{ bookTitle: string; passage: string; learnMode: 0 | 1 | 2; recentVocab: { src: string; trans: string }[] } | null>;
+    novelReaderRef?: MutableRefObject<{ bookTitle: string; passage: string; prevPassage?: string; learnMode: 0 | 1 | 2; recentVocab: { src: string; trans: string }[] } | null>;
 }
 
 export const useChatAI = ({
