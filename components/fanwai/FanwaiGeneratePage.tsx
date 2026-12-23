@@ -16,6 +16,7 @@ import {
 import TokenImg from '../os/TokenImg';
 import { FanwaiHtmlType, FanwaiGenMode, detectBuiltinHtmlType, HTML_TYPE_LABELS, detectExplicitQuantity, extractHtmlSize } from '../../utils/fanwai/formatDetector';
 import { fanwaiTaskStore, useFanwaiTask, type FanwaiTaskEntry, type FanwaiTaskMeta } from '../../utils/fanwai/fanwaiTaskStore';
+import { resolveSubApiSlot } from '../../utils/apiSlots';
 
 interface FanwaiGeneratePageProps {
     char: CharacterProfile | undefined;
@@ -122,10 +123,11 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
 
     const wordCount = wordCountIsCustom ? customWordCount : wordCountPreset;
 
+    const resolvedSub = resolveSubApiSlot(apiConfig);
     const subApi = {
-        baseUrl: apiConfig.subBaseUrl,
-        apiKey: apiConfig.subApiKey,
-        model: apiConfig.subModel,
+        baseUrl: resolvedSub?.baseUrl,
+        apiKey: resolvedSub?.apiKey,
+        model: resolvedSub?.model,
         // 副 API 流式开关：开启后番外走 stream（长生成在手机上更稳）
         stream: apiConfig.subStream === true,
     };

@@ -22,6 +22,7 @@ import { BookOpen, CaretLeft, Feather } from '@phosphor-icons/react';
 import { useOS } from '../../context/OSContext';
 import type { CharacterProfile } from '../../types';
 import { DB } from '../../utils/db';
+import { resolveSubApiSlot } from '../../utils/apiSlots';
 import type { CharShelfSummary } from '../../utils/letter/shelf';
 import { shelfCountText, shelfDateText } from '../../utils/letter/shelf';
 import { pickDailyImage } from '../../utils/letter/shelfTicket';
@@ -44,11 +45,14 @@ const ShelfCharacterRail: React.FC<ShelfCharacterRailProps> = ({ summaries, onSe
     /** charId → 一句话。先出缓存/兜底，生成成功后再原地替换。 */
     const [personaLines, setPersonaLines] = useState<Record<string, string>>({});
 
-    const subApi = useMemo(() => ({
-        baseUrl: apiConfig?.subBaseUrl || '',
-        apiKey: apiConfig?.subApiKey || '',
-        model: apiConfig?.subModel || '',
-    }), [apiConfig?.subBaseUrl, apiConfig?.subApiKey, apiConfig?.subModel]);
+    const subApi = useMemo(() => {
+        const resolved = resolveSubApiSlot(apiConfig);
+        return {
+            baseUrl: resolved?.baseUrl || '',
+            apiKey: resolved?.apiKey || '',
+            model: resolved?.model || '',
+        };
+    }, [apiConfig]);
 
     const handleScroll = () => {
         const el = railRef.current;

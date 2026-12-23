@@ -16,6 +16,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useOS } from '../context/OSContext';
 import { AppID, CharacterProfile, FanwaiStory, LetterRecord } from '../types';
 import { DB } from '../utils/db';
+import { resolveSubApiSlot } from '../utils/apiSlots';
 import { continueFanwai, type SubApiConfig } from '../utils/fanwaiGenerator';
 import { buildShelfSummaries } from '../utils/letter/shelf';
 import { saveLetterReply } from '../utils/letter/reply';
@@ -120,10 +121,11 @@ const FanwaiApp: React.FC = () => {
         if (story.format === 'html' || continuing) return;
         const char = characters.find(c => c.id === story.charId);
         if (!char) { addToast('找不到这篇番外的角色', 'error'); return; }
+        const resolvedSub = resolveSubApiSlot(apiConfig);
         const subApi: SubApiConfig = {
-            baseUrl: apiConfig?.subBaseUrl || '',
-            apiKey: apiConfig?.subApiKey || '',
-            model: apiConfig?.subModel || '',
+            baseUrl: resolvedSub?.baseUrl || '',
+            apiKey: resolvedSub?.apiKey || '',
+            model: resolvedSub?.model || '',
         };
         setContinuing(true);
         try {

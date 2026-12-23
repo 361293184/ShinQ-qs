@@ -1,6 +1,6 @@
 import { resolveDialogueApi } from '../utils/characterApi';
 import { IS_IOS_PACKAGE } from '../utils/iosPackage';
-import { resolveAuxiliaryApi } from '../utils/apiSlots';
+import { resolveAuxiliaryApi, resolveSubApiSlot } from '../utils/apiSlots';
 import { createReplyRun, withReplyCancellation } from '../utils/chatReplyCancellation';
 
 import { useState, useRef, useEffect, useSyncExternalStore, MutableRefObject } from 'react';
@@ -1015,9 +1015,7 @@ export const useChatAI = ({
                 novelReader: novelReaderRef?.current || null,
                 offlineConfig: (char as any).offlineConfig,
                 // 线下模式「他手机里的内容」没生成过时默认生成一次（每角色一份）
-                subApiConfig: apiConfig?.subBaseUrl && apiConfig?.subApiKey && apiConfig?.subModel
-                    ? { baseUrl: apiConfig.subBaseUrl, apiKey: apiConfig.subApiKey, model: apiConfig.subModel }
-                    : undefined,
+                subApiConfig: resolveSubApiSlot(apiConfig) || undefined,
                 timelyByWorker: instantChatRoute,
                 recallEntryPoint: 'chat_app',
                 onPreparationStage:event=>{if(event.status==='end')perfStages['payload.'+event.stage]=event.ms;},

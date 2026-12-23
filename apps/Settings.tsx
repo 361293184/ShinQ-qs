@@ -122,6 +122,7 @@ import {
 } from '../utils/avatarModelBackup';
 import { normalizeApiBaseUrl, normalizeApiCredential, normalizeApiModel } from '../utils/apiConfigNormalize';
 import { configFromPreset, findActivePresetId, presetDiffersFromConfig, type PresetSwitchPatch } from '../utils/apiPresetSwitch';
+import { computeSlotPresetFp, resolveSubApiSlot, slotFromPreset } from '../utils/apiSlots';
 import type { APIConfig, CharacterProfile, TtsProvider, SttProvider } from '../types';
 import { AppID } from '../types';
 import { appShortcutLaunch } from '../utils/appShortcutLaunch';
@@ -1040,11 +1041,13 @@ const Settings: React.FC = () => {
   }, [apiConfig.baseUrl, apiConfig.apiKey, apiConfig.model, apiConfig.stream, apiConfig.temperature, apiConfig.maxTokens, apiConfig.apiType]);
 
   // 旧备份里可能留有独立的副 API 地址/密钥，进入设置时对齐到主 API；模型草稿跟随持久化值
+  // 绑定了副 API 专用预设时跳过：内联三字段是预设快照，拿主 API 值覆盖会因指纹失配自动脱离
   useEffect(() => {
+      if (apiConfig.subPresetId) return;
       if (apiConfig.subBaseUrl !== apiConfig.baseUrl || apiConfig.subApiKey !== apiConfig.apiKey) {
           updateApiConfig({ subBaseUrl: apiConfig.baseUrl, subApiKey: apiConfig.apiKey });
       }
-  }, [apiConfig.baseUrl, apiConfig.apiKey, apiConfig.subBaseUrl, apiConfig.subApiKey]);
+  }, [apiConfig.baseUrl, apiConfig.apiKey, apiConfig.subBaseUrl, apiConfig.subApiKey, apiConfig.subPresetId]);
   useEffect(() => {
       setLocalSubModel(apiConfig.subModel || 'gpt-4o-mini');
       setLocalSubStream(apiConfig.subStream === true);
@@ -1290,30 +1293,68 @@ const Settings: React.FC = () => {
       setPresetWriteback({ presetId: sourcePreset.id, config: nextConfig });
     }
   };
-  // 副 API：沿用主 API 的地址/密钥，只保存独立的模型与流式开关
-  const handleSaveSubApi = () => {
-    commitApiConfig({
-      subBaseUrl: apiConfig.baseUrl,
-      subApiKey: apiConfig.apiKey,
-      subModel: localSubModel.trim(),
-      subStream: localSubStream || undefined,
+  // 副 API 专用预设绑定状态：绑定时连接三件套实时取该预设最新值（与识图/对话槽位同机制）；
+  // 内联快照指纹失配（被外部直接改过）或预设已删 → 视为已脱离
+  const subBoundPreset = useMemo(() => {
+    const presetId = String(apiConfig.subPresetId || '').trim();
+    if (!presetId) return null;
+    const preset = apiPresets.find(p => p.id === presetId);
+    if (!preset) return null;
+    const effective = resolveSubApiSlot(apiConfig, apiPresets);
+    return effective && effective.presetId === presetId ? preset : null;
+  }, [apiConfig.subPresetId, apiConfig.subPresetFp, apiConfig.subBaseUrl, apiConfig.subApiKey, apiConfig.subModel, apiPresets]);
+
+  const bindSubPreset = (preset: typeof apiPresets[0]) => {
+    const snap = slotFromPreset(preset);
+    // 指纹只按内联三字段算（副 API 槽位不单独存 apiType，运行时按 URL 推断），保证与解析时的校验一致
+    updateApiConfig({
+      subPresetId: preset.id,
+      subPresetFp: computeSlotPresetFp({ baseUrl: snap.baseUrl, apiKey: snap.apiKey, model: snap.model }),
+      subBaseUrl: snap.baseUrl,
+      subApiKey: snap.apiKey,
+      subModel: snap.model,
     });
+    setLocalSubModel(snap.model);
+    setSubStatusMsg(`副 API 已绑定预设：${preset.name}`);
+    setTimeout(() => setSubStatusMsg(''), 2200);
+  };
+
+  const unbindSubPreset = () => {
+    updateApiConfig({ subPresetId: undefined, subPresetFp: undefined });
+    setSubStatusMsg('副 API 已解除绑定，地址/密钥恢复跟随主 API');
+    setTimeout(() => setSubStatusMsg(''), 2200);
+  };
+
+  // 副 API 保存：绑定了专用预设时只存流式开关（连接三件套是预设快照，不能被主 API 值冲掉）；
+  // 未绑定时沿用旧行为——地址/密钥跟随主 API，模型独立保存
+  const handleSaveSubApi = () => {
+    if (subBoundPreset) {
+      commitApiConfig({ subStream: localSubStream || undefined });
+    } else {
+      commitApiConfig({
+        subBaseUrl: apiConfig.baseUrl,
+        subApiKey: apiConfig.apiKey,
+        subModel: localSubModel.trim(),
+        subStream: localSubStream || undefined,
+      });
+    }
     setSubStatusMsg('已保存');
     setTimeout(() => setSubStatusMsg(''), 2000);
   };
 
   // 副 API：按主 API 的预设拉取模型列表
   const handleFetchSubModels = async () => {
-    if (!apiConfig.baseUrl.trim() || !apiConfig.apiKey.trim()) {
-      setSubTestResult({ success: false, message: '请先在「对话」页选好主 API 预设' });
+    const eff = resolveSubApiSlot(apiConfig);
+    if (!eff?.baseUrl.trim() || !eff?.apiKey.trim()) {
+      setSubTestResult({ success: false, message: '请先在「对话」页选好主 API 预设，或在下方绑定副 API 专用预设' });
       setTimeout(() => setSubTestResult(null), 3000);
       return;
     }
     setSubFetchingModels(true);
     setSubTestResult(null);
     try {
-      const baseUrl = apiConfig.baseUrl.trim().replace(/\/+$/, '');
-      const res = await fetch(`${baseUrl}/models`, { headers: { 'Authorization': `Bearer ${apiConfig.apiKey.trim()}` } });
+      const baseUrl = eff.baseUrl.trim().replace(/\/+$/, '');
+      const res = await fetch(`${baseUrl}/models`, { headers: { 'Authorization': `Bearer ${eff.apiKey.trim()}` } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await safeResponseJson(res);
       const models = extractModelIds(data);
@@ -1327,18 +1368,19 @@ const Settings: React.FC = () => {
     }
   };
 
-  // 副 API：测试主 API 凭据（即副 API 实际使用的连接）
+  // 副 API：测试副 API 实际使用的连接（绑预设取预设，未绑取主 API 凭据）
   const handleTestSubConnection = async () => {
-    if (!apiConfig.baseUrl.trim() || !apiConfig.apiKey.trim()) {
-      setSubTestResult({ success: false, message: '请先在「对话」页选好主 API 预设' });
+    const eff = resolveSubApiSlot(apiConfig);
+    if (!eff?.baseUrl.trim() || !eff?.apiKey.trim()) {
+      setSubTestResult({ success: false, message: '请先在「对话」页选好主 API 预设，或在下方绑定副 API 专用预设' });
       setTimeout(() => setSubTestResult(null), 3000);
       return;
     }
     setSubTesting(true);
     setSubTestResult(null);
     try {
-      const baseUrl = apiConfig.baseUrl.trim().replace(/\/+$/, '');
-      const res = await fetch(`${baseUrl}/models`, { headers: { 'Authorization': `Bearer ${apiConfig.apiKey.trim()}` } });
+      const baseUrl = eff.baseUrl.trim().replace(/\/+$/, '');
+      const res = await fetch(`${baseUrl}/models`, { headers: { 'Authorization': `Bearer ${eff.apiKey.trim()}` } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setSubTestResult({ success: true, message: '连接成功' });
       setTimeout(() => setSubTestResult(null), 3000);
@@ -3446,13 +3488,56 @@ const Settings: React.FC = () => {
             ) : apiTab === 'sub' ? (
               <div className="api-connection-compact space-y-4">
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  副 API 用于轻量任务（生图 prompt 生成、记忆归档、情绪评估、番外、来信等）。它与主 API 共用同一套预设——地址和密钥都跟着主 API 走，不用重复填写，只挑一个便宜的小模型即可。
+                  副 API 用于轻量任务（生图 prompt 生成、记忆归档、情绪评估、番外、来信等）。默认跟随主 API（地址/密钥共用，只挑一个便宜的小模型）；也可以在下方绑定一个专用预设——绑死后地址、密钥、模型都实时取那个预设，改预设无需回来重填。
                 </p>
+
+                {/* 副 API 专用预设：可绑任意预设（比如单独建一个便宜模型的预设），绑定时连接实时取该预设 */}
+                <div className="rounded-2xl border border-slate-200/70 bg-white/60 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-[11px] font-bold tracking-[0.12em] text-slate-500">副 API 专用预设</h4>
+                    {subBoundPreset && (
+                      <button
+                        type="button"
+                        onClick={unbindSubPreset}
+                        className="inline-flex min-h-[32px] items-center px-1 text-xs font-bold text-slate-400 active:opacity-70"
+                      >
+                        解除绑定
+                      </button>
+                    )}
+                  </div>
+                  <ApiPresetPicker
+                    presets={apiPresets}
+                    activePresetId={subBoundPreset?.id ?? null}
+                    label="绑定副 API 预设"
+                    emptyLabel={subBoundPreset ? `${subBoundPreset.group?.trim() || '未分组'} · ${subBoundPreset.name}` : '未绑定 · 跟随主 API'}
+                  >{(preset, close) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="api-preset-option"
+                      aria-pressed={subBoundPreset?.id === preset.id}
+                      onClick={() => { bindSubPreset(preset); close(); }}
+                    >
+                      <span className="api-preset-name">{preset.name}</span>
+                      {subBoundPreset?.id === preset.id && <span className="api-preset-selected">✓<span className="sr-only">绑定中</span></span>}
+                    </button>
+                  )}</ApiPresetPicker>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200/70 px-3 py-2 text-[11px] text-slate-500 space-y-1">
+                    {subBoundPreset ? (
+                      <>
+                        <div>已绑定「{subBoundPreset.name}」：地址、密钥、模型实时跟随该预设，改预设即生效，无需重新保存。</div>
+                        <div className="font-mono break-all">模型：{resolveSubApiSlot(apiConfig, apiPresets)?.model || '（预设未填模型）'}</div>
+                      </>
+                    ) : (
+                      <div>未绑定：地址和密钥跟随主 API，只有下方模型独立填写。</div>
+                    )}
+                  </div>
+                </div>
 
                 {/* 主 API 预设：和「对话」页完全同一套，点选即切换，新建预设也走主 API 的同一套流程 */}
                 <div className="rounded-2xl border border-slate-200/70 bg-white/60 p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <h4 className="text-[11px] font-bold tracking-[0.12em] text-slate-500">沿用主 API 预设</h4>
+                    <h4 className="text-[11px] font-bold tracking-[0.12em] text-slate-500">主 API 预设{subBoundPreset ? '（副 API 已单独绑定，不影响）' : ''}</h4>
                     <button
                       type="button"
                       onClick={() => setShowSubCreatePreset(true)}
@@ -3474,15 +3559,26 @@ const Settings: React.FC = () => {
                     </button>
                   )}</ApiPresetPicker>
                   <div className="rounded-xl bg-slate-50 border border-slate-200/70 px-3 py-2 text-[11px] text-slate-500 space-y-1">
-                    <div className="font-mono break-all">地址：{apiConfig.baseUrl || '未设置（请先到「对话」页新建预设）'}</div>
-                    <div>密钥：{apiConfig.apiKey ? '与主 API 一致（已同步）' : '未设置'}</div>
+                    {subBoundPreset ? (
+                      <div>副 API 已绑定专用预设，这里切换主 API 预设不影响副 API。</div>
+                    ) : (
+                      <>
+                        <div className="font-mono break-all">地址：{apiConfig.baseUrl || '未设置（请先到「对话」页新建预设）'}</div>
+                        <div>密钥：{apiConfig.apiKey ? '与主 API 一致（已同步）' : '未设置'}</div>
+                      </>
+                    )}
                   </div>
                 </div>
 
-                {/* 副 API 独立模型 */}
+                {/* 副 API 独立模型（绑定了专用预设时模型来自预设，不可手填） */}
                 <div className="space-y-2.5 pl-1">
                   <div>
                     <label className="text-[10px] text-slate-400 font-bold block mb-1 tracking-wider">副 API 模型</label>
+                    {subBoundPreset ? (
+                      <div className="rounded-xl bg-slate-50 border border-slate-200/70 px-3 py-2 text-xs text-slate-500">
+                        来自预设「{subBoundPreset.name}」，如需换模型请改预设或解除绑定。
+                      </div>
+                    ) : (
                     <div className="flex items-center gap-2">
                       <input
                         type="text"
@@ -3503,7 +3599,8 @@ const Settings: React.FC = () => {
                         <span>{subFetchingModels ? '拉取中…' : '选择模型'}</span>
                       </button>
                     </div>
-                    {subModelList.length > 0 && (
+                    )}
+                    {!subBoundPreset && subModelList.length > 0 && (
                       <button
                         type="button"
                         onClick={() => setShowSubModelModal(true)}

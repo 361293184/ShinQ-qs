@@ -14,7 +14,7 @@ import { publishReplyDisplay, stopReplyRuns } from '../utils/chatReplyCancellati
 import { stopInstantChat } from '../utils/amsgInstantChat';
 import {resolvePsycheAppearance} from '../utils/psycheAppearance';
 import { readThinkingTranslation, translateThinkingMessage } from '../utils/thinkingTranslation';
-import { isRunnableLlmApi, resolveAuxiliaryApi } from '../utils/apiSlots';
+import { isRunnableLlmApi, resolveAuxiliaryApi, resolveSubApiSlot } from '../utils/apiSlots';
 import { resolveDialogueApi } from '../utils/characterApi';
 import { startsNewTimeSegment } from '../utils/chatMessageGrouping';
 import ChatMessageRows from '../components/chat/ChatMessageRows';
@@ -558,9 +558,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
     useEffect(() => {
         if (!char?.id || (char as any).offlineConfig?.enabled !== true) return;
         if (phonePrefetched.current === char.id) return;
-        const sub = apiConfig?.subBaseUrl && apiConfig?.subApiKey && apiConfig?.subModel
-            ? { baseUrl: apiConfig.subBaseUrl, apiKey: apiConfig.subApiKey, model: apiConfig.subModel }
-            : null;
+        const sub = resolveSubApiSlot(apiConfig);
         if (!sub) return;
         phonePrefetched.current = char.id;
         void import('../utils/offlineMode/charPhoneDigest')
@@ -3483,12 +3481,8 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
         opts?: { egg?: string; lateFor?: string },
     ) => {
         if (!char) return;
-        const subApi = {
-            baseUrl: apiConfig.subBaseUrl,
-            apiKey: apiConfig.subApiKey,
-            model: apiConfig.subModel,
-        };
-        if (!subApi.baseUrl || !subApi.apiKey || !subApi.model) {
+        const subApi = resolveSubApiSlot(apiConfig);
+        if (!subApi?.baseUrl || !subApi?.apiKey || !subApi?.model) {
             addToast('请先在设置里配置副 API（来信用它生成）', 'error');
             return;
         }
@@ -5599,9 +5593,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                         charId={char.id}
                         charName={char.name}
                         userName={userProfile.name || '用户'}
-                        subApi={apiConfig.subBaseUrl && apiConfig.subApiKey && apiConfig.subModel
-                            ? { baseUrl: apiConfig.subBaseUrl, apiKey: apiConfig.subApiKey, model: apiConfig.subModel }
-                            : undefined}
+                        subApi={resolveSubApiSlot(apiConfig) || undefined}
                         char={char}
                         user={userProfile}
                         charTimeZone={resolveCharTimeZone(char)}
@@ -6184,9 +6176,9 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                             imageGenApiKey={apiConfig.imageGenApiKey || ''}
                             imageGenBaseUrl={apiConfig.imageGenBaseUrl || ''}
                             imageGenModel={apiConfig.imageGenModel || ''}
-                            subBaseUrl={apiConfig.subBaseUrl}
-                            subApiKey={apiConfig.subApiKey}
-                            subModel={apiConfig.subModel}
+                            subBaseUrl={resolveSubApiSlot(apiConfig)?.baseUrl || ''}
+                            subApiKey={resolveSubApiSlot(apiConfig)?.apiKey || ''}
+                            subModel={resolveSubApiSlot(apiConfig)?.model || ''}
                             availableModes={['char', 'user', 'joint']}
                         />
                     </div>

@@ -11,6 +11,7 @@
  */
 
 import { DB } from './db';
+import { resolveSubApiSlot } from './apiSlots';
 import { checkSpecialDatesDetailed, type SpecialDateHit } from './realtimeWorldCore';
 import { extractHtmlBlocks } from './htmlPrompt';
 import { safeResponseJson, extractContent } from './safeApi';
@@ -50,9 +51,7 @@ async function generateBlessingCard(
     userName: string,
     apiConfig: APIConfig,
 ): Promise<{ html: string; text: string } | null> {
-    const sub = apiConfig.subBaseUrl && apiConfig.subApiKey && apiConfig.subModel
-        ? { baseUrl: apiConfig.subBaseUrl, apiKey: apiConfig.subApiKey, model: apiConfig.subModel }
-        : null;
+    const sub = resolveSubApiSlot(apiConfig);
     const main = apiConfig.baseUrl && apiConfig.apiKey && apiConfig.model
         ? { baseUrl: apiConfig.baseUrl, apiKey: apiConfig.apiKey, model: apiConfig.model }
         : null;

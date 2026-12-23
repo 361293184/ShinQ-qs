@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from 'react';
 import type { APIConfig, CharacterProfile, UserProfile } from '../../types';
 import { DB } from '../db';
+import { resolveSubApiSlot } from '../apiSlots';
 import { generateFanwai, type FanwaiGenResult, type SubApiConfig } from '../fanwaiGenerator';
 import type { FanwaiGenMode, FanwaiHtmlType } from './formatDetector';
 
@@ -86,10 +87,12 @@ export const fanwaiTaskStore = {
         tokens.set(char.id, token);
         setEntry(char.id, { status: 'loading', charId: char.id, charName: char.name, startedAt });
 
+        // 绑定了副 API 专用预设 → 实时取预设最新值；未绑定 → 内联快照（跟随主 API 的地址/密钥）
+        const resolvedSub = resolveSubApiSlot(apiConfig);
         const subApi: SubApiConfig = {
-            baseUrl: apiConfig.subBaseUrl,
-            apiKey: apiConfig.subApiKey,
-            model: apiConfig.subModel,
+            baseUrl: resolvedSub?.baseUrl,
+            apiKey: resolvedSub?.apiKey,
+            model: resolvedSub?.model,
             stream: apiConfig.subStream === true,
         };
         const isCurrent = () => tokens.get(char.id) === token;

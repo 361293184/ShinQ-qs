@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useOS } from '../../context/OSContext';
 import { DB } from '../../utils/db';
+import { resolveSubApiSlot } from '../../utils/apiSlots';
 import type { CharadesSettings } from '../../utils/games/gameStore';
 import { loadCharadesSettings, recordGameStats } from '../../utils/games/gameStore';
 import { createNpcs } from '../../utils/games/npcPool';
@@ -28,19 +29,22 @@ export default function CharadesApp({ onBack }: Props) {
     const [result, setResult] = useState<CharadesResult | null>(null);
     const [showReplay, setShowReplay] = useState(false);
 
-    // 副 API / 主 API 配置
-    const subApi: ApiEndpoint = useMemo(() => ({
-        baseUrl: apiConfig.subBaseUrl,
-        apiKey: apiConfig.subApiKey,
-        model: apiConfig.subModel,
-    }), [apiConfig]);
+    // 副 API / 主 API 配置（副 API 绑了专用预设时实时取预设，否则用内联快照）
+    const subApi: ApiEndpoint = useMemo(() => {
+        const resolved = resolveSubApiSlot(apiConfig);
+        return {
+            baseUrl: resolved?.baseUrl || '',
+            apiKey: resolved?.apiKey || '',
+            model: resolved?.model || '',
+        };
+    }, [apiConfig]);
     const mainApi: ApiEndpoint = useMemo(() => ({
         baseUrl: apiConfig.baseUrl,
         apiKey: apiConfig.apiKey,
         model: apiConfig.model,
     }), [apiConfig]);
 
-    const subConfigured = !!(apiConfig.subBaseUrl && apiConfig.subApiKey && apiConfig.subModel);
+    const subConfigured = !!resolveSubApiSlot(apiConfig);
 
     // 组装参与者：用户 + 选中角色 + NPC 补齐
     const participants: Participant[] = useMemo(() => {
