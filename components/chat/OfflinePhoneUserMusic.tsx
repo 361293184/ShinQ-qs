@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Pause, Play } from '@phosphor-icons/react';
-import { useMusic, musicApi, type Song } from '../../context/MusicContext';
+import { useMusic, useMusicProgress, musicApi, type Song } from '../../context/MusicContext';
 import { DB } from '../../utils/db';
 
 /**
@@ -34,6 +34,8 @@ const fmt = (seconds: number): string => {
 
 export default function OfflinePhoneUserMusic({ charName }: Props) {
     const music = useMusic();
+    // 上游把播放进度移出了 React 状态（读时实时算），用独立 hook 订阅
+    const { progress: musicProgress } = useMusicProgress();
     const [playlists, setPlaylists] = useState<PlaylistBrief[]>([]);
     const [loadingLists, setLoadingLists] = useState(false);
     const [openList, setOpenList] = useState<PlaylistBrief | null>(null);
@@ -117,7 +119,7 @@ export default function OfflinePhoneUserMusic({ charName }: Props) {
     };
 
     const current = music.current;
-    const pct = current && music.duration > 0 ? Math.min(100, (music.progress / music.duration) * 100) : 0;
+    const pct = current && music.duration > 0 ? Math.min(100, (musicProgress / music.duration) * 100) : 0;
     const partners = useMemo(
         () => (partnerNames.length ? partnerNames.join('、') : music.listeningTogetherWith.length ? charName : ''),
         [partnerNames, music.listeningTogetherWith.length, charName],
@@ -182,7 +184,7 @@ export default function OfflinePhoneUserMusic({ charName }: Props) {
                         <div className="h-full bg-slate-500" style={{ width: `${pct}%` }} />
                     </div>
                     <div className="flex justify-between text-[8px] text-slate-400 mt-1">
-                        <span>{fmt(music.progress)}</span>
+                        <span>{fmt(musicProgress)}</span>
                         <span>{fmt(music.duration)}</span>
                     </div>
                     {partners ? (

@@ -45,7 +45,7 @@ import { VR_ROOM_ART, VR_ROOMS, getRoom, vrRoomInPackage, VR_DEFAULT_INTERVAL_MI
 import { buildNovelAsync } from '../utils/vrWorld/novel';
 import { decodeBytes } from '../utils/vrWorld/decodeText';
 import { extractPdfText, isPdfFile } from '../utils/pdfText';
-import { stripLeakedAttrs } from '../utils/vrWorld/prompts';
+import { stripLeakedAttrs } from '../utils/vrWorld/leakedAttrs';
 import { PostOffice, MAX_LETTER_CHARS, exportIdentity, importIdentity, getAdminToken, setAdminToken, type RemoteReply, type RemoteLetterStat, type RemoteAdminLetter } from '../utils/vrWorld/postOffice';
 import { SIGNAL_OWNERSHIP_RECOVERED } from '../utils/vrWorld/signalRecovery';
 import { packageHas } from '../utils/iosPackage';

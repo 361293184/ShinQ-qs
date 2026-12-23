@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowLeft, ArrowsClockwise, Pause, Play } from '@phosphor-icons/react';
-import { useMusic, musicApi, toHttps, type Song } from '../../context/MusicContext';
+import { useMusic, useMusicProgress, musicApi, toHttps, type Song } from '../../context/MusicContext';
 import type { PhoneListEntry, PhoneMusicPlaylist } from '../../utils/offlineMode/phoneContent';
 
 /**
@@ -46,6 +46,8 @@ const colorOf = (key: string): string => {
 
 export default function OfflinePhoneMusic({ entries, playlists, emptyHint }: Props) {
     const music = useMusic();
+    // 上游把播放进度移出了 React 状态（读时实时算），用独立 hook 订阅
+    const { progress: musicProgress } = useMusicProgress();
     const [page, setPage] = useState<'home' | 'playlist' | 'player'>('home');
     const [playlistIndex, setPlaylistIndex] = useState<number | null>(null);
     const [song, setSong] = useState<SongRef | null>(null);
@@ -125,7 +127,7 @@ export default function OfflinePhoneMusic({ entries, playlists, emptyHint }: Pro
     if (page === 'player' && song) {
         const currentSong = isCurrent(song);
         const playing = currentSong && music.playing;
-        const pct = currentSong && music.duration > 0 ? Math.min(100, (music.progress / music.duration) * 100) : 0;
+        const pct = currentSong && music.duration > 0 ? Math.min(100, (musicProgress / music.duration) * 100) : 0;
         return (
             <div className="absolute inset-0 bg-gradient-to-b from-slate-900 to-slate-800 text-white flex flex-col">
                 <div className="h-10 shrink-0 flex items-center px-2">
@@ -149,7 +151,7 @@ export default function OfflinePhoneMusic({ entries, playlists, emptyHint }: Pro
                             <div className="h-full bg-white/80 transition-all" style={{ width: `${pct}%` }} />
                         </div>
                         <div className="flex justify-between text-[8px] text-white/40 mt-1">
-                            <span>{fmt(currentSong ? music.progress : 0)}</span>
+                            <span>{fmt(currentSong ? musicProgress : 0)}</span>
                             <span>{fmt(currentSong ? music.duration : 0)}</span>
                         </div>
                     </div>

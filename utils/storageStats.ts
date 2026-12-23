@@ -234,6 +234,8 @@ const STORE_CATEGORY: Record<string, StorageCategoryKey> = {
     // 拾光（自研）：番外收藏与来信收藏
     fanwai_stories: 'favorites',
     collected_letters: 'favorites',
+    // 观影室观看记录（指纹→进度+时间轴）
+    watch_records: 'vrWorld',
     custom_app_writes: 'customApps',
 };
 
@@ -627,6 +629,14 @@ export function calibrateBreakdown(breakdown: StorageBreakdown, actualBytes: num
         totalBytes: categories.reduce((sum, c) => sum + c.bytes, 0),
         calibrated: true,
     };
+}
+
+/**
+ * 浏览器报的总量比明细合计多出 1 GB 以上，多半是账面虚高：Safari 每写一次备份临时文件，就按写完后的
+ * 整个文件大小再记一笔，删掉也不回落，进程重启才按实际重算（见 docs/backup-pipeline.md「平台事实」）。
+ */
+export function isUsageEstimateInflated(usageBytes: number | null, breakdownBytes: number | null): boolean {
+    return usageBytes != null && breakdownBytes != null && usageBytes - breakdownBytes > 1024 ** 3;
 }
 
 // ─── 字节数格式化 ──────────────────────────────────────────────

@@ -88,7 +88,7 @@ import {
 import { getDateVoiceGuide } from '../utils/datePrompts';
 import { Sun, Newspaper, NotePencil, Notebook, Book, MapPin, ForkKnife, Coffee, PlugsConnected, CaretDown } from '@phosphor-icons/react';
 import { loadMcpServers } from '../utils/mcpClient';
-import { syncAmsgLlmCredentials, syncAmsgToolConfig, syncAmsgToolConfigAndPrompts } from '../utils/amsgStateSync';
+import { syncAmsgToolConfig, syncAmsgToolConfigAndPrompts } from '../utils/amsgStateSync';
 import { useCommitApiConfig } from '../hooks/useCommitApiConfig';
 import { ActiveMsgClient } from '../utils/activeMsgClient';
 import { ActiveMsgStore } from '../utils/activeMsgStore';

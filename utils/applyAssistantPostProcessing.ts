@@ -1423,7 +1423,7 @@ export async function applyAssistantPostProcessing(
             // 这个脆弱的请求 (易被冻结打断, 甚至服务端写成功但响应丢失 → 回前台重试会重复写), 直接留在
             // 队列, 等 drainPendingDiaries 在回前台时补打. 写成功就删掉这条.
             const pendingDiaryId = await enqueuePendingDiary({ kind: 'notion', charId: char.id, charName: char.name, title, content, mood: mood || undefined });
-            const canWriteDiaryNow = typeof document === 'undefined' || document.visibilityState === 'visible';
+            const canWriteDiaryNow = !pendingDiaryId || typeof document === 'undefined' || document.visibilityState === 'visible';
             if (canWriteDiaryNow) {
                 try {
                     const result = await replyStep(async () => NotionManager.createDiaryPage(
@@ -1451,7 +1451,7 @@ export async function applyAssistantPostProcessing(
                 } catch (e) {
                     ctx.replyRun?.check();
                     // 网络异常 (可恢复). 保留待写队列, 回前台 drainPendingDiaries 补打.
-                    console.error('📔 [Diary] 写入异常, 留待回前台重试:', e);
+                    console.error(pendingDiaryId ? '📔 [Diary] 写入异常, 留待回前台重试:' : '📔 [Diary] 写入异常, 也没能存进待写队列, 这篇没有写成:', e);
                 }
             } else {
                 console.log('📔 [Diary] 当前后台, 已入队待写, 回前台补打');
@@ -1517,7 +1517,7 @@ export async function applyAssistantPostProcessing(
 
             // 预写日志 + 可见性判断, 同 Notion.
             const pendingFsDiaryId = await enqueuePendingDiary({ kind: 'feishu', charId: char.id, charName: char.name, title: fsTitle, content: fsContent, mood: fsMood || undefined });
-            const canWriteFsDiaryNow = typeof document === 'undefined' || document.visibilityState === 'visible';
+            const canWriteFsDiaryNow = !pendingFsDiaryId || typeof document === 'undefined' || document.visibilityState === 'visible';
             if (canWriteFsDiaryNow) {
                 try {
                     const result = await replyStep(async () => FeishuManager.createDiaryRecord(
@@ -1546,7 +1546,7 @@ export async function applyAssistantPostProcessing(
                 } catch (e) {
                     ctx.replyRun?.check();
                     // 网络异常: 保留待写队列, 回前台 drainPendingDiaries 补打.
-                    console.error('📒 [Feishu] 写入异常, 留待回前台重试:', e);
+                    console.error(pendingFsDiaryId ? '📒 [Feishu] 写入异常, 留待回前台重试:' : '📒 [Feishu] 写入异常, 也没能存进待写队列, 这篇没有写成:', e);
                 }
             } else {
                 console.log('📒 [Feishu] 当前后台, 已入队待写, 回前台补打');
@@ -2069,7 +2069,9 @@ export async function applyAssistantPostProcessing(
         || (ctx.markOutputLimitTruncation && isTruncatedCompletionAtOutputLimit(finalOutputData));
     if (roundTruncated && roundLastTextId !== undefined) {
         const truncatedId = roundLastTextId;
-        await replyStep(async () => DB.updateMessageMetadata(truncatedId, previous => ({ ...(previous || {}), outputLimitTruncated: true })));
+        // 标记写不进去只是少一行小字，回复已经存好了，不能让整轮报失败
+        await replyStep(async () => DB.updateMessageMetadata(truncatedId, previous => ({ ...(previous || {}), outputLimitTruncated: true }))
+            .catch(error => console.warn('[Chat] 「被截断」标记写入失败', { messageId: truncatedId, error })));
         setMessages(await replyStep(readRefreshTail));
     }
 }
