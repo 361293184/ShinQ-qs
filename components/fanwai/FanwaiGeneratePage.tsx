@@ -1,7 +1,7 @@
 /**
  * 番外生成页（私聊「番外」入口 → 全屏独立页面，非悬浮窗）。
  *
- * 流程：配置文风 / 字数 / 视角 / 世界设定 → 用副 API 生成小说式番外 →
+ * 流程：配置字数 / 视角 / 世界设定 → 用副 API 生成小说式番外 →
  * 书籍排版预览 → 一键收藏到「拾光」App。
  *
  * 视觉：贴合 SullyOS 整体基线（text-sm / rounded-2xl / py-2.5~3），
@@ -11,11 +11,11 @@ import { useEffect, useState } from 'react';
 import { APIConfig, CharacterProfile, FanwaiStory, UserProfile } from '../../types';
 import {
     FANWAI_STYLE_PRESETS, FANWAI_WORD_COUNTS, FANWAI_POVS, FANWAI_FORM_LS_KEY,
-    generateFanwai, createFanwaiStoryId, continueFanwai,
+    createFanwaiStoryId, continueFanwai,
 } from '../../utils/fanwaiGenerator';
-import { DB } from '../../utils/db';
 import TokenImg from '../os/TokenImg';
 import { FanwaiHtmlType, FanwaiGenMode, detectBuiltinHtmlType, HTML_TYPE_LABELS, detectExplicitQuantity, extractHtmlSize } from '../../utils/fanwai/formatDetector';
+import { fanwaiTaskStore, useFanwaiTask, type FanwaiTaskEntry, type FanwaiTaskMeta } from '../../utils/fanwai/fanwaiTaskStore';
 
 interface FanwaiGeneratePageProps {
     char: CharacterProfile | undefined;
@@ -51,6 +51,9 @@ const MAX_CUSTOM_WORDS = 20000;
 /** 输入框通用样式（贴合 SullyOS 基线：白底 + 细描边 + 中性灰焦点）。 */
 const INPUT_BASE = 'w-full rounded-xl border border-[#E5E5E5] bg-white px-3 py-2.5 text-sm text-[#1F1F1F] placeholder:text-[#9A9A9A] outline-none focus:border-[#1F1F1F] focus:ring-2 focus:ring-[#1F1F1F]/10 transition-colors';
 
+/** 文风选择暂隐藏；底层沿用默认预设，生成逻辑不变。 */
+const SHOW_STYLE_SECTION = false;
+
 export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addToast, onClose, onCollect }: FanwaiGeneratePageProps) {
     // 生成模式：文字番外（默认）/ HTML番外。显式控制输出形态，不再靠关键词猜。
     const [genMode, setGenMode] = useState<FanwaiGenMode>('text');
@@ -61,9 +64,9 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
     const [customWordCount, setCustomWordCount] = useState<number>(1500);
     const [pov, setPov] = useState<'first' | 'second' | 'third'>('third');
     const [worldSetting, setWorldSetting] = useState<string>('');
-    const [generating, setGenerating] = useState(false);
     const [generated, setGenerated] = useState<string>('');
     const [collected, setCollected] = useState(false);
+    const [resultMeta, setResultMeta] = useState<FanwaiTaskMeta | null>(null);
     const [randomMode, setRandomMode] = useState(false); // 随机模式：文风/字数/视角全由 AI 决定
     // HTML 番外状态：命中格式指令时 generated 为完整 HTML，这里记录 format/htmlType 供预览/收藏分流。
     const [generatedFormat, setGeneratedFormat] = useState<'text' | 'html'>('text');
@@ -99,6 +102,24 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
         try { localStorage.setItem(FANWAI_FORM_LS_KEY, JSON.stringify(saved)); } catch { /* ignore */ }
     }, [genMode, style, styleCustomDesc, wordCountPreset, wordCountIsCustom, customWordCount, pov, worldSetting]);
 
+    const task = useFanwaiTask();
+    const myTask = task.status === 'idle' ? null : task.charId === char?.id ? task : null;
+    const generating = myTask?.status === 'loading';
+
+    // 后台生成结果回到页面：深链切回（mount）或本页生成完成时消费掉，直接显示预览。
+    useEffect(() => {
+        if (!char) return;
+        const entry = fanwaiTaskStore.consume(char.id);
+        if (!entry) return;
+        if (entry.status === 'ready') {
+            setGenerated(entry.content);
+            setGeneratedFormat(entry.format);
+            setGeneratedHtmlType(entry.htmlType);
+            setResultMeta(entry.meta);
+            setCollected(false);
+        }
+    }, [char?.id, myTask?.status, myTask?.startedAt]);
+
     const wordCount = wordCountIsCustom ? customWordCount : wordCountPreset;
 
     const subApi = {
@@ -109,7 +130,7 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
         stream: apiConfig.subStream === true,
     };
 
-    const handleGenerate = async () => {
+    const handleGenerate = () => {
         if (generating) return;
         if (!char) { addToast('当前没有可用的角色', 'error'); return; }
         if (!subApi.baseUrl || !subApi.apiKey || !subApi.model) {
@@ -123,38 +144,33 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
         }
         setGenerated('');
         setCollected(false);
+        setResultMeta(null);
         setGeneratedFormat('text');
         setGeneratedHtmlType(undefined);
-        setGenerating(true);
 
-        // 拉取最近聊天记录作为番外的灵感来源（仅取纯文本消息，卡片类跳过，避免脏数据）
-        let recentMessages: { role: string; content: string }[] | undefined;
-        try {
-            const msgs = await DB.getRecentMessagesByCharId(char.id, 100);
-            recentMessages = msgs
-                .filter(m => m.type === 'text' && (m.role === 'user' || m.role === 'assistant'))
-                .map(m => ({ role: m.role, content: m.content }));
-        } catch (e) {
-            console.error('[Fanwai] Failed to load recent messages:', e);
-            recentMessages = undefined;
-        }
-
-        const result = await generateFanwai(
-            char, userProfile,
-            { styleId: randomMode ? 'random' : style, styleCustomDesc: styleCustomDesc.trim() || undefined, wordCount, wordCountIsCustom, pov, worldSetting, recentMessages, randomMode, mode: genMode },
-            subApi,
-        );
-        setGenerating(false);
-        if (result.ok && result.content) {
-            setGenerated(result.content);
-            setGeneratedFormat(result.format === 'html' ? 'html' : 'text');
-            setGeneratedHtmlType(result.htmlType);
-            addToast(result.format === 'html' ? `已按【${HTML_TYPE_LABELS[result.htmlType || 'custom']}】格式生成，请预览确认` : '番外写好了', 'success');
-        } else if (result.reason === 'no_sub_api') {
-            addToast('请先在设置 → 副 API 配置 填入副 API（番外生成走副 API）', 'info');
-        } else {
-            addToast('生成失败，请稍后重试', 'error');
-        }
+        // 生成交给全局 store：切去别的 App 也会继续跑，写好后由全局指示条提示回来读。
+        fanwaiTaskStore.start({
+            char,
+            userProfile,
+            apiConfig,
+            opts: {
+                styleId: randomMode ? 'random' : style,
+                styleCustomDesc: styleCustomDesc.trim() || undefined,
+                wordCount,
+                wordCountIsCustom,
+                pov,
+                worldSetting,
+                randomMode,
+                mode: genMode,
+            },
+            meta: {
+                style: randomMode ? 'random' : style,
+                randomMode,
+                wordCount: randomMode ? 0 : wordCount,
+                pov: randomMode ? 'third' : pov,
+                worldSetting,
+            },
+        });
     };
 
     const handleCollect = async () => {
@@ -230,6 +246,10 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
     const body = lines.slice(1).join('\n').trim() || generated;
     const currentStyle = FANWAI_STYLE_PRESETS.find(p => p.id === style);
     const currentPov = FANWAI_POVS.find(p => p.id === pov);
+    const shownPov = FANWAI_POVS.find(p => p.id === (resultMeta?.pov ?? pov));
+    const shownWordCount = resultMeta
+        ? (resultMeta.randomMode ? '随机字数' : `约${resultMeta.wordCount}字`)
+        : `约${wordCount}字`;
 
     return (
         <div className="fixed inset-0 z-[70] flex flex-col bg-white">
@@ -300,7 +320,8 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
                     </p>
                 </section>
 
-                {/* 文风 */}
+                {/* 文风（暂隐藏，保留底层默认预设） */}
+                {SHOW_STYLE_SECTION && (
                 <section className="mb-4">
                     <h2 className="flex items-center gap-1.5 text-xs font-bold text-[#1F1F1F] mb-2">
                         <span className="inline-block h-3 w-0.5 rounded-full bg-[#D4D4D4]" />
@@ -342,6 +363,7 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
                         />
                     )}
                 </section>
+                )}
 
                 {/* 字数 */}
                 <section className="mb-4">
@@ -467,7 +489,7 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
                         disabled={generating}
                         className="w-full mb-2 text-[11px] text-[#9A9A9A] hover:text-[#1F1F1F] transition-colors cursor-pointer"
                     >
-                        {randomMode ? '✦ 自定义番外：按你选的文风 / 字数 / 视角生成' : '✦ 随机生成：字数、风格、视角全由 AI 决定'}
+                        {randomMode ? '✦ 自定义番外：按你选的字数 / 视角生成' : '✦ 随机生成：字数、视角、剧情走向全由 AI 决定'}
                     </button>
                     <button
                         onClick={handleGenerate}
@@ -492,25 +514,25 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
             {/* 生成中遮罩 */}
             {generating && (
                 <div className="fixed inset-0 z-[80] bg-white/85 backdrop-blur-sm">
-                    {/* 左上角返回键：万一不想等了直接返回（z 高于中央进度区，确保可点击） */}
+                    {/* 左上角「后台生成」：关掉这页但生成继续，好了点全局提示回来读（z 高于中央进度区） */}
                     <button
                         onClick={onClose}
                         className="absolute left-4 z-[90] flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-[#666666] hover:bg-white/70 transition-colors cursor-pointer"
                         style={{ top: 'calc(var(--chrome-top) + 1.25rem)' }}
-                        aria-label="返回"
+                        aria-label="后台生成"
                     >
                         <span className="text-sm leading-none">←</span>
-                        <span>返回</span>
+                        <span>后台生成</span>
                     </button>
                     {/* 中央进度区（inset-0 会盖住先渲染的兄弟，故返回键须 z 更高） */}
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6">
                         <div className="relative h-14 w-14">
                             <div className="absolute inset-0 rounded-full border-2 border-[#E5E5E5]" />
                             <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-[#1F1F1F] animate-spin" />
                             <span className="absolute inset-0 flex items-center justify-center text-xl text-[#1F1F1F]">✎</span>
                         </div>
                         <p className="text-xs font-semibold text-[#666666]">正在为 ta 编织故事…</p>
-                        <p className="text-[10px] text-[#9A9A9A]">番外较长，请稍候片刻</p>
+                        <p className="text-[10px] text-[#9A9A9A] text-center">可以先去别的页面，写好后点顶部提示回来读</p>
                     </div>
                 </div>
             )}
@@ -558,7 +580,7 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
                                 </h2>
                                 <div className="mx-auto mt-2 h-px w-10 bg-gradient-to-r from-transparent via-[#9A9A9A] to-transparent" />
                                 <p className="mt-2 text-[10px] text-[#9A9A9A]">
-                                    {char?.name} · {currentStyle?.name} · 约{wordCount}字 · {currentPov?.name}
+                                    {char?.name} · {shownWordCount} · {shownPov?.name}
                                 </p>
                                 {/* 正文 */}
                                 <article className="mt-4 whitespace-pre-wrap text-[13px] leading-[1.85] text-[#1F1F1F] font-light">

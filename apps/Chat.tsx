@@ -89,6 +89,7 @@ import MessageItem, { ThinkingChainBlock } from '../components/chat/MessageItem'
 import ImageGenPanel from '../components/chat/ImageGenPanel';
 import NovelReaderPanel from '../components/chat/NovelReaderPanel';
 import FanwaiGeneratePage from '../components/fanwai/FanwaiGeneratePage';
+import { fanwaiTaskStore, useFanwaiTaskDeepLink } from '../utils/fanwai/fanwaiTaskStore';
 import VoiceFavoritesPortal from '../components/chat/VoiceFavoritesPortal';
 import type { ChatHistoryWindowRange } from '../utils/chatHistoryWindow';
 import { CollaborationStore } from '../features/collaboration/store';
@@ -324,6 +325,14 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
     const [offlineSettingsOpen, setOfflineSettingsOpen] = useState(false);
     const [novelReaderOpen, setNovelReaderOpen] = useState(false);
     const [fanwaiOpen, setFanwaiOpen] = useState(false);
+    const fanwaiDeepLink = useFanwaiTaskDeepLink();
+    // 全局番外指示条点「点我阅读」：切回对应角色并直接打开番外页（预览由 store 消费）
+    useEffect(() => {
+        if (fanwaiDeepLink && char?.id === fanwaiDeepLink) {
+            setFanwaiOpen(true);
+            fanwaiTaskStore.clearDeepLink();
+        }
+    }, [fanwaiDeepLink, char?.id]);
     // 语音收藏夹面板（加号面板「语音收藏」进入）
     const [favoritesOpen, setFavoritesOpen] = useState(false);
     // 协作文档（协同工作）面板 + 要预览的附件 assetId
