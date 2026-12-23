@@ -62,8 +62,10 @@ const SocialApp = lazyApp(() => import('../apps/SocialApp'));
 const StudyApp = lazyApp(() => import('../apps/StudyApp'));
 const FAQApp = lazyApp(() => import('../apps/FAQApp'));
 const GameApp = lazyApp(() => import('../apps/GameApp'));
+const GameHubApp = lazyApp(() => import('../apps/GameHubApp'));
 const WorldbookApp = lazyApp(() => import('../apps/WorldbookApp'));
 const NovelApp = lazyApp(() => import('../apps/NovelApp'));
+const FanwaiApp = lazyApp(() => import('../apps/FanwaiApp'));
 const BankApp = lazyApp(() => import('../apps/BankApp'));
 const XhsStockApp = lazyApp(() => import('../apps/XhsStockApp'));
 const XhsFreeRoamApp = lazyApp(() => import('../apps/XhsFreeRoamApp'));
@@ -83,6 +85,8 @@ const HotNewsApp = lazyApp(() => import('../apps/HotNewsApp'));
 const VRWorldApp = lazyApp(() => import('../apps/VRWorldApp'));
 const WorldHomeApp = lazyApp(() => import('../apps/WorldHomeApp'));
 const CharCreatorDevApp = lazyApp(() => import('../apps/CharCreatorDevApp'));
+const RealityBridgeApp = lazyApp(() => import('../apps/RealityBridgeApp'));
+const WeReadApp = lazyApp(() => import('../apps/WeReadApp'));
 const CustomAppRunner = lazyApp(() => import('../apps/CustomAppRunner'));
 const AppManagerApp = lazyApp(() => import('../apps/AppManagerApp'));
 const SpecialMomentsApp = lazyApp(() => import('./ValentineEvent').then(m => ({ default: m.SpecialMomentsApp })));
@@ -115,14 +119,14 @@ const APP_BY_ID: Partial<Record<AppID, PreloadableLazy>> = {
   [AppID.CheckPhone]: CheckPhone, [AppID.Social]: SocialApp, [AppID.Study]: StudyApp,
   [AppID.DesktopPet]: DesktopPetApp,
   [AppID.FriendFeed]: FriendFeedApp,
-  [AppID.FAQ]: FAQApp, [AppID.Game]: GameApp, [AppID.Worldbook]: WorldbookApp,
-  [AppID.Novel]: NovelApp, [AppID.Bank]: BankApp, [AppID.XhsStock]: XhsStockApp,
+  [AppID.FAQ]: FAQApp, [AppID.Game]: GameApp, [AppID.GameHub]: GameHubApp, [AppID.Worldbook]: WorldbookApp,
+  [AppID.Novel]: NovelApp, [AppID.Fanwai]: FanwaiApp, [AppID.Bank]: BankApp, [AppID.XhsStock]: XhsStockApp,
   [AppID.XhsFreeRoam]: XhsFreeRoamApp, [AppID.Browser]: BrowserApp, [AppID.Songwriting]: SongwritingApp,
   [AppID.Music]: MusicApp, [AppID.Call]: CallApp, [AppID.VoiceDesigner]: VoiceDesignerApp,
   [AppID.Guidebook]: GuidebookApp, [AppID.LifeSim]: LifeSimApp, [AppID.MemoryPalace]: MemoryPalaceApp,
   [AppID.Handbook]: HandbookApp, [AppID.QQBridge]: QQBridge, [AppID.HotNews]: HotNewsApp,
   [AppID.VRWorld]: VRWorldApp, [AppID.CharCreatorDev]: CharCreatorDevApp, [AppID.SpecialMoments]: SpecialMomentsApp,
-  [AppID.WorldHome]: WorldHomeApp, [AppID.CustomApp]: CustomAppRunner, [AppID.AppManager]: AppManagerApp,
+  [AppID.WorldHome]: WorldHomeApp, [AppID.RealityBridge]: RealityBridgeApp, [AppID.Weread]: WeReadApp, [AppID.CustomApp]: CustomAppRunner, [AppID.AppManager]: AppManagerApp,
 };
 // AppIcon 的 pointerdown 只预取用户正在点的 App；失败时由 preloadableLazy 清缓存，点击可正常重试。
 setAppPayloadWarmer((id: AppID) => APP_BY_ID[id]?.preload());
@@ -1077,9 +1081,11 @@ const PhoneShell: React.FC = () => {
       case AppID.Social: return <SocialApp />;
       case AppID.Study: return <StudyApp />; 
       case AppID.FAQ: return <FAQApp />; 
-      case AppID.Game: return <GameApp />; 
+      case AppID.Game: return <GameApp />;
+      case AppID.GameHub: return <GameHubApp />;
       case AppID.Worldbook: return <WorldbookApp />;
-      case AppID.Novel: return <NovelApp />; 
+      case AppID.Novel: return <NovelApp />;
+      case AppID.Fanwai: return <FanwaiApp />;
       case AppID.Bank: return <BankApp />;
       case AppID.XhsStock: return <XhsStockApp />;
       case AppID.XhsFreeRoam: return <XhsFreeRoamApp />;
@@ -1100,6 +1106,8 @@ const PhoneShell: React.FC = () => {
       case AppID.VRWorld: return <VRWorldApp />;
       case AppID.WorldHome: return <WorldHomeApp />;
       case AppID.CharCreatorDev: return <CharCreatorDevApp />;
+      case AppID.RealityBridge: return <RealityBridgeApp />;
+      case AppID.Weread: return <WeReadApp />;
       case AppID.CustomApp: return <CustomAppRunner />;
       case AppID.AppManager: return <AppManagerApp />;
       case AppID.Launcher:
