@@ -65,6 +65,17 @@ describe('renderFireSceneBlock — 到点现挑时段', () => {
         expect(running).not.toContain('你此刻在听');
     });
 
+    it('在听歌的时段顺带教 share 语法，且教学里是同一首歌；不在听歌不教', () => {
+        const listening = renderFireSceneBlock(scene, shanghaiAt(22, 30), { tzId: 'Asia/Shanghai' });
+        const song = listening.match(/你此刻在听：《(.+?)》— (.+?)\n/);
+        expect(song).toBeTruthy();
+        expect(listening).toContain(`[[MUSIC_ACTION:share|${song![1]}|${song![2]}]]`);
+        expect(listening).toContain('不是每条消息都要带的动作');
+
+        const running = renderFireSceneBlock(scene, shanghaiAt(14, 30), { tzId: 'Asia/Shanghai' });
+        expect(running).not.toContain('MUSIC_ACTION:share');
+    });
+
     it('同一时段内反复触发抽到同一首歌（别每条主动消息换一首）', () => {
         const a = renderFireSceneBlock(scene, shanghaiAt(22, 10), { tzId: 'Asia/Shanghai' });
         const b = renderFireSceneBlock(scene, shanghaiAt(23, 50), { tzId: 'Asia/Shanghai' });

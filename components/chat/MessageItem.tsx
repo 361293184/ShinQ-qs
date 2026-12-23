@@ -1,5 +1,7 @@
 import ContractCardMessage from './ContractCardMessage';
 import { MessageReplyQuote } from './MessageReplyQuote';
+import { loadMusicCardPlayer, loadMusicPlaybackSnapshot } from '../../context/MusicContext';
+import { packageHas } from '../../utils/iosPackage';
 import { Message, ChatTheme, OfflineConfig, LetterRecord, LetterPaperThemeId, type OSTheme } from '../../types';
 import { HTML_TYPE_LABELS } from '../../utils/fanwai/formatDetector';
 import { renderContent } from './renderChatText';
@@ -10,7 +12,7 @@ import { avatarDecorationImageStyle, isAnniversaryFrame } from '../../utils/anni
 
 
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import ChatSendProgress from './ChatSendProgress';
 import OutputLimitNote from './OutputLimitNote';
 import CustomAppChatOpenButton from '../customApps/CustomAppChatOpenButton';
@@ -1396,6 +1398,15 @@ const MessageItem = React.memo(({
     senderName,
     renderCustomBody,
 }: MessageItemProps) => {
+    // 音乐卡片角标随播放快照走（播放中/已暂停）。快照更新在 MusicProvider 的 effect 里
+    // 写入并广播 'sully-music-playback-changed'，这里订阅事件刷新——不能在点击瞬间手动
+    // bump：setState 还没提交、快照没写，读到的必然是旧状态（暂停显示成播放中就是这个）。
+    const [, bumpMusicCardTick] = useReducer((x: number) => x + 1, 0);
+    useEffect(() => {
+        const bump = () => bumpMusicCardTick();
+        window.addEventListener('sully-music-playback-changed', bump);
+        return () => window.removeEventListener('sully-music-playback-changed', bump);
+    }, []);
     const isUser = m.role === 'user';
     const showSendProgress = isUser && !selectionMode && !!sendPhase && sendPhase !== 'accepted' && sendPhase !== 'cancelled';
     const isSystem = m.role === 'system';
@@ -2074,9 +2085,27 @@ const MessageItem = React.memo(({
 
     if (m.type === 'music_card' && m.metadata?.song) {
         const song = m.metadata.song as { songId: number; name: string; artists: string; albumPic: string };
-        const intent = (m.metadata.intent || 'join') as 'join' | 'add' | 'join_and_add';
+        const intent = (m.metadata.intent || 'join') as 'join' | 'add' | 'join_and_add' | 'share';
         const isTogether = intent === 'join' || intent === 'join_and_add';
         const addedTo = m.metadata.addedToPlaylistTitle as string | undefined;
+        // 点卡片直接播放：网易音像源可用时由 MusicContext 注册的卡片播放器接单。
+        // 需要真实歌曲 id；本地导入的歌（songId 缺失）不接。iOS 包没有音源，点了给提示。
+        // 点的是当前这首 = 播放/暂停切换（播放器层判定），角标随快照显示状态。
+        const canPlayCard = packageHas('neteaseMusic') && typeof song.songId === 'number' && song.songId > 0;
+        const playSnapshot = loadMusicPlaybackSnapshot();
+        const isCardCurrent = canPlayCard && playSnapshot?.current?.id === song.songId;
+        const isCardPlaying = isCardCurrent && playSnapshot?.playing === true;
+        const playCardSong = () => {
+            if (!canPlayCard) return;
+            const player = loadMusicCardPlayer();
+            if (player) {
+                player({ id: song.songId, name: song.name || '', artists: song.artists || '', albumPic: song.albumPic || '' });
+                // 角标刷新交给 'sully-music-playback-changed' 事件（快照写入后广播），这里不手动 bump
+            } else {
+                // 理论上 MusicProvider 挂载后必有播放器；兜底提示而不是装没看见
+                console.warn('[MusicCard] 播放器未就绪，无法播放卡片歌曲');
+            }
+        };
 
         // 头像渲染：有图用图，无图显姓名首字
         const renderAvatar = (src: string | undefined, name: string, ring: string) => (
@@ -2111,7 +2140,11 @@ const MessageItem = React.memo(({
         );
 
         return commonLayout(
-            <div className="sully-chat-card-face w-64 rounded-2xl overflow-hidden shadow-sm border cursor-pointer active:opacity-90 transition-opacity"
+            <div
+                onClick={canPlayCard ? playCardSong : undefined}
+                role={canPlayCard ? 'button' : undefined}
+                aria-label={canPlayCard ? `播放 ${song.name || '音乐卡片'}` : undefined}
+                className="sully-chat-card-face w-64 rounded-2xl overflow-hidden shadow-sm border cursor-pointer active:opacity-90 transition-opacity"
                 style={{
                     borderColor: '#f3d9e6',
                     background: 'linear-gradient(135deg, #fff2f7 0%, #f5edff 55%, #eaf1ff 100%)',
@@ -2185,11 +2218,13 @@ const MessageItem = React.memo(({
                             <span style={{ color: 'rgba(255,255,255,0.9)', fontSize: '28px' }}>♪</span>
                         </div>
                     )}
-                    {/* 纯"收入歌单"保留角标；一起听意图已在头部表达，不再重复 */}
+                    {/* 一起听意图已在头部表达；分享/收歌单卡随播放快照显示状态角标 */}
                     {!isTogether && (
                         <div className="absolute top-2 right-2 px-1.5 py-0.5 rounded-full backdrop-blur-sm text-[9px] font-medium"
                             style={{ background: 'rgba(255,255,255,0.85)', color: '#5a49a8' }}>
-                            📌 收入歌单
+                            {isCardPlaying ? '♪ 播放中 · 点暂停'
+                                : isCardCurrent ? '⏸ 已暂停 · 点继续'
+                                : intent === 'share' ? '♪ 点卡片播放' : '📌 收入歌单'}
                         </div>
                     )}
                 </div>

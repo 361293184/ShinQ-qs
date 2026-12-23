@@ -208,8 +208,10 @@ const SIDE_EFFECT_TAGS: SideEffectSpec[] = [
     toDirective: (m) => ({ type: 'schedule_message', time: m[1], text: m[2] }),
   },
   // [[MUSIC_ACTION:verb]] 或 [[MUSIC_ACTION:verb|arg1|arg2]]
+  // share 的 args 是「歌名|歌手」，重放时客户端按它搜真歌；没有 args 的 share
+  // （角色懒得重写歌名）由 chatParser 拿冻结的场景歌兜底 —— 教学里两个写法都给。
   {
-    re: /\[\[MUSIC_ACTION:(join|add|add_new|join_and_add|join_and_add_new)(?:\|([^\]]*))?\]\]/g,
+    re: /\[\[MUSIC_ACTION:(share|join|add|add_new|join_and_add|join_and_add_new)(?:\|([^\]]*))?\]\]/g,
     toDirective: (m) => ({
       type: 'music_action',
       verb: m[1],

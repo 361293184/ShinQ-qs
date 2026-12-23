@@ -172,6 +172,24 @@ export const loadMusicPlaybackSnapshot = (): MusicPlaybackSnapshot | null => __m
 let __musicHooks: PostProcessMusicHooks | null = null;
 export const loadMusicHooks = (): PostProcessMusicHooks | null => __musicHooks;
 
+/**
+ * 聊天里音乐卡片的播放通道（模块级 slot，与 loadMusicHooks 同一套路）：
+ * MessageItem 渲染在 Chat 树里、拿不到 MusicProvider 的 useMusic()，点卡片播放
+ * 就通过这里注册的回调走 MusicContext 的 playSong（网易云 songUrl / 本地 blob 都认）。
+ * iOS 包没有网易云音源时不注册（卡片点了不响，由调用方兜底提示）。
+ */
+export interface MusicCardPlayRequest {
+  id: number;
+  name: string;
+  artists: string;
+  album?: string;
+  albumPic?: string;
+  duration?: number;
+  fee?: number;
+}
+let __musicCardPlayer: ((song: MusicCardPlayRequest) => void) | null = null;
+export const loadMusicCardPlayer = (): ((song: MusicCardPlayRequest) => void) | null => __musicCardPlayer;
+
 const loadState = () => {
   let album: Song[];
   try { album = readMusicAlbum(); } catch { album = []; }
@@ -1036,6 +1054,8 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // 把当前播放状态写到模块级快照，供非 React 调用者（OSContext.runProactive
   // 等位于 MusicProvider 上层的代码）读取。useMusic() 在那一层用不了。
+  // 写完广播 'sully-music-playback-changed'——聊天音乐卡角标这类"读快照渲染"的
+  // 地方靠事件刷新（setState 后的 effect 里发，保证读到的快照一定是新的）。
   useEffect(() => {
     __musicPlaybackSnapshot = {
       current,
@@ -1046,6 +1066,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       cfg,
       recentTrackChange,
     };
+    try { window.dispatchEvent(new CustomEvent('sully-music-playback-changed')); } catch {}
   }, [current, playing, lyric, activeLyricIdx, listeningTogetherWith, cfg, recentTrackChange]);
 
   // 把整组 musicHooks 写到模块级 slot — useChatAI 和 activeMsgRuntime 都从这里取.
@@ -1065,6 +1086,24 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           duration: current.duration,
           fee: current.fee,
         };
+      },
+      searchShareSong: async (keyword: string) => {
+        if (!packageHas('neteaseMusic')) return null;
+        try {
+          const r = await musicApi.search(cfgRef.current, keyword);
+          const hits: any[] = r?.result?.songs || [];
+          const s = hits.find(x => x?.id);
+          if (!s) return null;
+          return {
+            songId: s.id,
+            name: s.name,
+            artists: (s.ar || s.artists || []).map((a: any) => a.name).join(' / '),
+            album: s.al?.name || s.album?.name || '',
+            albumPic: s.al?.picUrl || s.album?.picUrl || '',
+            duration: Math.round((s.dt || s.duration || 0) / 1000),
+            fee: s.fee ?? 0,
+          };
+        } catch { return null; }
       },
       joinListeningTogether: (cid: string) => {
         addListeningPartner(cid);
@@ -1150,6 +1189,30 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       },
     };
   }, [current, addListeningPartner]);
+
+  // 聊天音乐卡片的播放通道：iOS 包没有网易云音源不注册（点了没反应，卡片端有兜底提示）。
+  // 点的就是当前这首 → togglePlay（暂停/继续，不重头播）；点别的歌 → 换歌从头播。
+  useEffect(() => {
+    __musicCardPlayer = packageHas('neteaseMusic')
+      ? (song) => {
+          const full: Song = {
+            id: song.id,
+            name: song.name,
+            artists: song.artists,
+            album: song.album || '',
+            albumPic: song.albumPic || '',
+            duration: song.duration ?? 0,
+            fee: song.fee ?? 0,
+          };
+          if (current && current.id === full.id) {
+            togglePlay();
+            return;
+          }
+          void playSong(full);
+        }
+      : null;
+    return () => { __musicCardPlayer = null; };
+  }, [playSong, togglePlay, current]);
 
   const value: MusicContextType = {
     cfg, setCfg, effectiveWorkerUrl,

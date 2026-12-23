@@ -49,6 +49,12 @@ export type AddSongTarget =
 export interface MusicActionHooks {
     /** 返回 user 此刻正在听的歌快照（chatParser 自己不去碰 MusicContext） */
     getListeningSnapshot: () => MusicActionSnapshot | null;
+    /**
+     * 按关键词搜网易云真歌（角色主动分享时用）。
+     * 返回快照 → 发可播放的音乐卡；返回 null（搜不到 / 无网易云音源）→ 不发卡。
+     * 可选：调用方没提供（老测试 / 无音源环境）时 share 标签静默剥掉，不发卡。
+     */
+    searchShareSong?: (keyword: string) => Promise<MusicActionSnapshot | null>;
     /** 将 charId 加入"一起听"名单（chatParser 不维护状态，只通知） */
     joinListeningTogether: (charId: string) => void;
     /**
@@ -347,8 +353,57 @@ export const ChatParser = {
             }
         }
 
-        // MUSIC_ACTION — char 对 user 正在听的歌表态（只处理第一次出现，每条消息最多一次插卡）
-        // 支持的格式（后两种是为了让 char 自己挑歌单 / 新建歌单）：
+        // MUSIC_ACTION:share — char 主动分享一首歌（不依赖任何人在听歌）：
+        //   [[MUSIC_ACTION:share|歌名]]           → 按歌名搜网易云
+        //   [[MUSIC_ACTION:share|歌名|歌手]]       → 歌名+歌手一起搜，命中更准
+        // 搜到真歌 → 发可播放的音乐卡（intent='share'，点卡片即播）；
+        // 搜不到 → 不发卡，正文照常保留（不让幻觉歌名变成一张点不动的空卡）。
+        const SHARE_TAG_RE = /\[\[MUSIC_ACTION:share\|([^\]]*)\]\]/;
+        const SHARE_TAG_GLOBAL_RE = /\[\[MUSIC_ACTION:share\|[^\]]*\]\]/g;
+        const shareMatch = content.match(SHARE_TAG_RE);
+        if (shareMatch) {
+            const parts = shareMatch[1].split('|').map(s => s.trim()).filter(Boolean);
+            const query = parts.join(' ');
+            // 主动消息路径的兜底：角色对着「你此刻在听：《X》」写 share 时，worker 把那首
+            // 冻进了 directive。歌名对得上就直接用冻结的那首（省一次搜索、且保证就是
+            // 角色听着的那首）；搜索失败但歌名能对上时也用它 —— 场景歌是真实存在的，
+            // 比发一条「没找到」的 toast 更符合正文（正文聊的就是这首）。
+            const frozen = normalizeFrozenSong(frozenMusicSong);
+            const norm = (s: string) => (s || '').trim().toLowerCase();
+            const frozenMatches = !!frozen && (!query || norm(frozen.name) === norm(parts[0]));
+            if (frozen && frozenMatches) {
+                const shared = await replyStep(async () => resolveFrozenSongSnapshot(charId, frozen));
+                if (shared) {
+                    await replyStep(async () => persist({
+                        charId,
+                        role: 'assistant',
+                        type: 'music_card',
+                        content: '[音乐卡片]',
+                        metadata: { intent: 'share', song: shared },
+                    }));
+                    addToast(`${charName} 分享了一首歌：${shared.name}`, 'info');
+                }
+            } else if (query && musicHooks?.searchShareSong) {
+                const shared = await replyStep(async () => musicHooks!.searchShareSong!(query));
+                if (shared) {
+                    await replyStep(async () => persist({
+                        charId,
+                        role: 'assistant',
+                        type: 'music_card',
+                        content: '[音乐卡片]',
+                        metadata: { intent: 'share', song: shared },
+                    }));
+                    addToast(`${charName} 分享了一首歌：${shared.name}`, 'info');
+                } else {
+                    addToast(`${charName} 想分享《${parts[0]}》，但曲库里没找到这首`, 'info');
+                }
+            }
+            content = content.replace(SHARE_TAG_RE, '').trim();
+            // 同类 tag 全清，防止一条消息里插多张
+            content = content.replace(SHARE_TAG_GLOBAL_RE, '').trim();
+        }
+
+        // MUSIC_ACTION — char 对 user 正在听的歌表态（只处理第一次出现，每条消息最多一次插卡）        // 支持的格式（后两种是为了让 char 自己挑歌单 / 新建歌单）：
         //   [[MUSIC_ACTION:join]]
         //   [[MUSIC_ACTION:add]]                              → 默认放第一个歌单
         //   [[MUSIC_ACTION:add|歌单标题]]                      → 放进现有歌单（标题匹配）

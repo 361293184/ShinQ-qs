@@ -477,3 +477,22 @@ describe('classifyLLMOutput — 应用内锁走 directive 通道', () => {
     expect(r.cleanedText).toBe('');
   });
 });
+
+describe('MUSIC_ACTION share（角色主动分享真歌）', () => {
+  it('share|歌名|歌手 → music_action directive，args 带歌名歌手', () => {
+    const r = classifyLLMOutput('想起你，正在听这首[[MUSIC_ACTION:share|夜航星|尚雯婕]]');
+    expect(r.kind).toBe('finish');
+    if (r.kind !== 'finish') return;
+    expect(r.directives).toEqual([
+      { type: 'music_action', verb: 'share', args: ['夜航星', '尚雯婕'] },
+    ]);
+    expect(r.cleanedText).toBe('想起你，正在听这首');
+  });
+
+  it('share 只带歌名 → args 单元素', () => {
+    const r = classifyLLMOutput('[[MUSIC_ACTION:share|夜航星]]');
+    expect(r.kind).toBe('finish');
+    if (r.kind !== 'finish') return;
+    expect(r.directives).toEqual([{ type: 'music_action', verb: 'share', args: ['夜航星'] }]);
+  });
+});

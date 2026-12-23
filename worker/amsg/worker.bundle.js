@@ -855,7 +855,12 @@ var renderFireSceneBlock = (scene, nowMs, tz, options) => {
   const lines = [];
   if (scheduleText) lines.push(scheduleText);
   const song = resolveFireSceneSong(scene, nowMs, tz);
-  if (song) lines.push(`\u4F60\u6B64\u523B\u5728\u542C\uFF1A\u300A${song.name}\u300B\u2014 ${song.artists}`);
+  if (song) {
+    lines.push(`\u4F60\u6B64\u523B\u5728\u542C\uFF1A\u300A${song.name}\u300B\u2014 ${song.artists}`);
+    lines.push(
+      `\u5982\u679C\u4F60\u60F3\u628A\u6B64\u523B\u542C\u7684\u8FD9\u9996\u5206\u4EAB\u7ED9 ta\uFF0C\u53EF\u4EE5\u5728\u8FD9\u6761\u6D88\u606F\u91CC\u63D2\u5165\u4E00\u6B21\uFF1A\`[[MUSIC_ACTION:share|${song.name}|${song.artists}]]\`\uFF08\u6216\u7701\u7565\u6B4C\u624B\uFF1A\`[[MUSIC_ACTION:share|${song.name}]]\`\uFF09\u2014\u2014 \u5B83\u4F1A\u53D8\u6210\u4E00\u5F20\u771F\u5B9E\u53EF\u64AD\u653E\u7684\u97F3\u4E50\u5361\u7247\u3002\u8FD9\u4E0D\u662F\u6BCF\u6761\u6D88\u606F\u90FD\u8981\u5E26\u7684\u52A8\u4F5C\uFF0C\u53EA\u6709\u5F53\u4F60\u771F\u7684\u60F3\u8BA9 ta \u542C\u5230\u8FD9\u9996\u65F6\u624D\u7528\u3002`
+    );
+  }
   if (lines.length === 0) return "";
   return `
 
@@ -13808,8 +13813,10 @@ var SIDE_EFFECT_TAGS = [
     toDirective: (m) => ({ type: "schedule_message", time: m[1], text: m[2] })
   },
   // [[MUSIC_ACTION:verb]] 或 [[MUSIC_ACTION:verb|arg1|arg2]]
+  // share 的 args 是「歌名|歌手」，重放时客户端按它搜真歌；没有 args 的 share
+  // （角色懒得重写歌名）由 chatParser 拿冻结的场景歌兜底 —— 教学里两个写法都给。
   {
-    re: /\[\[MUSIC_ACTION:(join|add|add_new|join_and_add|join_and_add_new)(?:\|([^\]]*))?\]\]/g,
+    re: /\[\[MUSIC_ACTION:(share|join|add|add_new|join_and_add|join_and_add_new)(?:\|([^\]]*))?\]\]/g,
     toDirective: (m) => ({
       type: "music_action",
       verb: m[1],
@@ -18819,7 +18826,7 @@ var feishuGetDiaryByDate = async (appId, appSecret, baseId, tableId, characterNa
 };
 
 // utils/appVersion.ts
-var APP_VERSION = "v3.21 (Pocket Pals & Custom Apps)";
+var APP_VERSION = "v3.22 (Christmas Express)";
 var APP_VERSION_TAG = APP_VERSION.split(" ")[0];
 
 // utils/errorSelfCheck.ts

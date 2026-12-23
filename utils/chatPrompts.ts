@@ -791,12 +791,21 @@ ${groupLogStr}\n`;
                 isListeningTogether,
                 recentTrackSwitch,
             );
+            let musicActionGuideInjected = false;
             if (musicBlock) {
                 volatileState += `\n${musicBlock}\n`;
                 if (canCharSeeUserListening(char, userListeningContext, isListeningTogether) && promptOptions?.appRules === undefined) {
                     const guide = ContextBuilder.buildMusicActionGuide(isListeningTogether, canAddSongToCharPlaylist(loadMusicPlaybackSnapshot()?.current));
-                    if (guide) volatileState += `\n${guide}\n`;
+                    if (guide) {
+                        volatileState += `\n${guide}\n`;
+                        musicActionGuideInjected = true;
+                    }
                 }
+            }
+            // 主动分享音乐：私聊场景下若没教 join/add（对方没在听歌），补教 share 语法——
+            // 这样"给我分享首歌"才能落成一张真实可播放的音乐卡，而不是装饰性 HTML。
+            if (!musicActionGuideInjected && promptOptions?.appRules === undefined && promptOptions?.scene === 'chat.private') {
+                volatileState += `\n${ContextBuilder.buildMusicShareGuide()}\n`;
             }
         } catch (e) {
             console.error('Failed to inject music atmosphere:', e);

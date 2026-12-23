@@ -129,7 +129,18 @@ export const renderFireSceneBlock = (
   if (scheduleText) lines.push(scheduleText);
 
   const song = resolveFireSceneSong(scene, nowMs, tz);
-  if (song) lines.push(`你此刻在听：《${song.name}》— ${song.artists}`);
+  if (song) {
+    lines.push(`你此刻在听：《${song.name}》— ${song.artists}`);
+    // 主动消息路径的音乐动作教学：join/add 那套是「回应对方在听的歌」，这里角色
+    // 是自己在听 —— 真正自然的动作是把这首分享给对方。没有这段教学，角色只会在
+    // 文字里提一嘴歌名，发不出真卡片（前台聊天路径的教学在 buildMusicShareGuide）。
+    lines.push(
+      `如果你想把此刻听的这首分享给 ta，可以在这条消息里插入一次：` +
+      `\`[[MUSIC_ACTION:share|${song.name}|${song.artists}]]\`（或省略歌手：\`[[MUSIC_ACTION:share|${song.name}]]\`）` +
+      `—— 它会变成一张真实可播放的音乐卡片。这不是每条消息都要带的动作，` +
+      `只有当你真的想让 ta 听到这首时才用。`,
+    );
+  }
 
   if (lines.length === 0) return '';
   // 前导空行：槽位是紧跟在上一行后面填的，自带空行才不会跟当前时间粘成一行。

@@ -508,6 +508,16 @@ export interface PostProcessMusicHooks {
         duration: number;
         fee: number;
     } | null;
+    /** 按关键词搜网易云真歌（[[MUSIC_ACTION:share|歌名|歌手]] 用），搜不到返回 null；可选，缺省时 share 标签静默剥掉 */
+    searchShareSong?: (keyword: string) => Promise<{
+        songId: number;
+        name: string;
+        artists: string;
+        album: string;
+        albumPic: string;
+        duration: number;
+        fee: number;
+    } | null>;
     joinListeningTogether: (charId: string) => void;
     addSongToCharPlaylist: (
         charId: string,

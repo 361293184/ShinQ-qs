@@ -620,8 +620,19 @@ export const ContextBuilder = {
      * canAddToPlaylist=false（本地导入的文件、iOS 包）时只留 join：收进歌单要网易云歌曲 id，
      * 判断见 MusicContext.canAddSongToCharPlaylist。
      */
-    buildMusicActionGuide: (isListeningTogether?: boolean, canAddToPlaylist: boolean = true): string => {
-        if (!canAddToPlaylist) {
+    /**
+     * 主动分享音乐的工具说明（与 buildMusicActionGuide 互补）：
+     * actionGuide 只在"对方正在听歌"时注入，教的是 join / add；
+     * 这个 guide 教的是 share —— 对方没在听歌、明确想要角色推荐或分享一首歌时用。
+     * 始终保持一小段，靠「仅当对方开口要」的条款防滥用。
+     */
+    buildMusicShareGuide: (): string => `### 【分享音乐】
+两种时机可以用同一条指令 \`[[MUSIC_ACTION:share|歌名|歌手]]\`（歌手可省）—— 它会被替换成一张真实可播放的音乐卡片，对方点开就能听：
+1. **对方想要时**：让你"放首歌给我听""分享你最近在循环的歌"，大方分享。
+2. **偶尔主动分享**：当你真的想起 ta、或这首歌恰好贴合此刻的心情和话题时，也可以主动推一首过去，分享后顺着说一句为什么想到这首。
+
+无论哪种：只填**真实存在**的歌曲（歌手名写全更准），找不到的歌发不出来，宁可选你有把握的；一条消息最多一次，且**非常克制**——主动分享是稀罕的惊喜，不是日常动作，绝不连续几条消息都在发歌。`,
+    buildMusicActionGuide: (isListeningTogether?: boolean, canAddToPlaylist: boolean = true): string => {        if (!canAddToPlaylist) {
             if (isListeningTogether) return '';
             return `### 【音乐互动工具】
 如果你真的想回应对方正在听的这首歌，可以在这一轮**最多一次**插入 \`[[MUSIC_ACTION:join]]\`（放在文本任意位置，会被自动替换为卡片），表示"我也一起听这首"（会亮出"一起听"状态，直到歌曲结束 / 暂停 / 对方主动结束才解除）。
