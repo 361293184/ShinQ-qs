@@ -1101,26 +1101,27 @@ const WatchRoomApp: React.FC = () => {
 
                 {/* 右：聊天 */}
                 <div style={{ flex: '0 0 28%', minWidth: 190, maxWidth: 340, display: 'flex', flexDirection: 'column', background: '#0d0d11', borderLeft: '1px solid rgba(255,255,255,.07)' }}>
-                    {/* 顶栏：基础间距 + --chrome-top（刘海与顶部状态栏的预留，桌面端为 0）。
-                        上下留白收紧、头像和小字压小一点，别让这几行把窄栏的聊天区挤掉太多。 */}
-                    <div style={{ padding: 'calc(var(--chrome-top, 0px) + 8px) 10px 7px', borderBottom: '1px solid rgba(255,255,255,.06)', display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                    {/* 顶栏：观影室进 App 时把 SullyOS 顶部状态栏藏了（见下面的 sully-statusbar-hidden），
+                        所以这里要自己让开刘海/灵动岛，否则「换人」和返回键正好落在遮挡区里点不到。
+                        --chrome-top 在隐藏状态栏时等于 safe-top（刘海高度），桌面端为 0，基础上边距 12px 照旧。 */}
+                    <div style={{ padding: 'calc(var(--chrome-top, 0px) + 12px) 12px 10px', borderBottom: '1px solid rgba(255,255,255,.06)', display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                         <button
                             onClick={() => setWatcherOpen(true)}
                             aria-label="切换观影人"
                             style={{ padding: 0, border: 'none', background: 'none', cursor: 'pointer', display: 'flex', flex: '0 0 auto' }}
                         >
-                            <CharAvatar char={char} size={22} />
+                            <CharAvatar char={char} size={26} />
                         </button>
                         <div style={{ minWidth: 0, flex: 1 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                                <div style={{ fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                <div style={{ fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                     {char?.name || '角色'}
                                 </div>
                                 <button
                                     onClick={() => setWatcherOpen(true)}
                                     aria-label="更换观影人"
                                     style={{
-                                        flex: '0 0 auto', padding: '0 5px', borderRadius: 999, cursor: 'pointer',
+                                        flex: '0 0 auto', padding: '1px 6px', borderRadius: 999, cursor: 'pointer',
                                         background: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)',
                                         color: '#8a8880', fontSize: 9, fontFamily: 'inherit', lineHeight: 1.5,
                                     }}
@@ -1128,35 +1129,30 @@ const WatchRoomApp: React.FC = () => {
                                     换人
                                 </button>
                             </div>
-                            {/* 状态与画面通道并排一行：窄栏里两行小字各占一行，顶栏会长得离谱。
-                                状态放左边（长了就省略号），通道放右边，字号最小的那个。 */}
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                                <div style={{ fontSize: 9.5, color: asrKey && asrMode !== 'off' ? '#7a7872' : '#a97676', lineHeight: 1.4, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                    {paused ? '已暂停 · ' : ''}
-                                    {!asrKey ? '没接语音识别' : asrMode === 'off' ? '抓不到播放声音' : `已听 ${fmtTime(heard)}`}
-                                    {seen > 0 ? ` · 已看 ${fmtTime(seen)}` : ''}
-                                </div>
-                                <button
-                                    onClick={() => setVisualOpen(true)}
-                                    aria-label="切换画面理解通道"
-                                    title="切换画面理解通道"
-                                    style={{
-                                        flex: '0 0 auto', padding: 0, border: 'none', background: 'none',
-                                        color: '#5f5d58', fontSize: 9, fontFamily: 'inherit', cursor: 'pointer',
-                                        lineHeight: 1.4, textAlign: 'right', whiteSpace: 'nowrap',
-                                    }}
-                                >
-                                    {visualSource === 'vision' ? '识图接口' : '视频模型'}
-                                    {tileMode ? '·10秒/包' : '·逐帧'}
-                                </button>
+                            <div style={{ fontSize: 10, color: asrKey && asrMode !== 'off' ? '#7a7872' : '#a97676', lineHeight: 1.5 }}>
+                                {paused ? '已暂停 · ' : ''}
+                                {!asrKey ? '没接语音识别' : asrMode === 'off' ? '抓不到播放声音' : `已听 ${fmtTime(heard)}`}
+                                {seen > 0 ? ` · 已看 ${fmtTime(seen)}` : ''}
                             </div>
                             {visHud && (
-                                <div style={{ fontSize: 9.5, color: visState === 'failed' || visState === 'blocked' ? '#c9a06a' : '#6f6d67', lineHeight: 1.35, marginTop: 1 }}>
+                                <div style={{ fontSize: 9.5, color: visState === 'failed' || visState === 'blocked' ? '#c9a06a' : '#6f6d67', lineHeight: 1.45, marginTop: 1 }}>
                                     {visHud}
                                 </div>
                             )}
+                            <button
+                                onClick={() => setVisualOpen(true)}
+                                aria-label="切换画面理解通道"
+                                style={{
+                                    marginTop: 1, padding: 0, border: 'none', background: 'none',
+                                    color: '#5f5d58', fontSize: 9, fontFamily: 'inherit', cursor: 'pointer',
+                                    lineHeight: 1.5, textAlign: 'left',
+                                }}
+                            >
+                                画面：{visualSource === 'vision' ? '识图接口' : '同行视频模型'}
+                                {tileMode ? ' · 每10秒一包' : ' · 逐帧'}
+                            </button>
                             {visNote && (
-                                <div style={{ fontSize: 9.5, color: '#c9a06a', lineHeight: 1.35, marginTop: 1 }}>
+                                <div style={{ fontSize: 9.5, color: '#c9a06a', lineHeight: 1.45, marginTop: 2 }}>
                                     {visNote}
                                 </div>
                             )}
