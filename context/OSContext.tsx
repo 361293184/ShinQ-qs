@@ -3548,14 +3548,8 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
 
   const updateApiConfig = (updates: Partial<APIConfig>) => {
     const touchedMainConn = 'baseUrl' in updates || 'apiKey' in updates || 'model' in updates || 'apiType' in updates;
+    // 副 API 是独立槽位（设置页「载入预设」填值后归自己），不再跟随主 API 地址/密钥。
     const newConfig = mergeApiConfigUpdate(apiConfigRef.current, updates);
-    // 副 API 未绑专用预设时沿用主 API 的预设与凭据，只独立保留模型 / 流式开关：
-    // 主地址或密钥一变就同步过去，避免轻量任务继续打旧端点。
-    // 绑定了专用预设（subPresetId）则不动内联快照——那是预设的快照，改了会因指纹失配自动脱离。
-    if (!newConfig.subPresetId && ('baseUrl' in updates || 'apiKey' in updates)) {
-      newConfig.subBaseUrl = newConfig.baseUrl;
-      newConfig.subApiKey = newConfig.apiKey;
-    }
     apiConfigRef.current = newConfig;
     setApiConfig(newConfig);
     localStorage.setItem('os_api_config', JSON.stringify(newConfig));

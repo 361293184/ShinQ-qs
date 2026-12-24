@@ -261,25 +261,21 @@ export function resolveAuxiliaryApi(
 }
 
 /**
- * 解析副 API 此刻真正生效的连接（番外 / 来信 / 你说我猜 / 小游戏 / 节日祝福等轻量任务共用）：
- * - 绑定专用预设（subPresetId 存在且内联快照指纹一致）→ 实时取该预设最新值（与识图/对话槽位同机制）
- * - 未绑定 / 预设已删 / 内联被外部改过 → 内联快照（subBaseUrl / subApiKey / subModel）
- *   未绑定时设置页与 OSContext 负责把内联快照对齐主 API，历史行为「沿用主 API 地址密钥」不变
- * - 全空 → null（调用方自行回退主 API 或提示去设置）
+ * 解析副 API 此刻真正生效的连接（番外 / 来信 / 你说我猜 / 小游戏 / 节日祝福等轻量任务共用）。
+ *
+ * 副 API 是独立槽位：设置页通过「载入预设」把某个预设的地址/密钥/模型填进草稿，
+ * 保存后就是自己的内联值（subBaseUrl / subApiKey / subModel），之后随意改，不再跟预设联动。
+ * 这里只做归一化 + 空值判定：三项全空 → null（调用方自行回退主 API 或提示去设置）。
  */
 export function resolveSubApiSlot(
-  apiConfig: Pick<APIConfig, 'subBaseUrl' | 'subApiKey' | 'subModel' | 'subPresetId' | 'subPresetFp'> | null | undefined,
-  presets: readonly ApiPreset[] = readStoredPresets(),
+  apiConfig: Pick<APIConfig, 'subBaseUrl' | 'subApiKey' | 'subModel'> | null | undefined,
 ): DialogueApiConfig | null {
-  if (!apiConfig) return null;
-  const slot: Partial<DialogueApiConfig> = {
-    baseUrl: String(apiConfig.subBaseUrl ?? ''),
-    apiKey: String(apiConfig.subApiKey ?? ''),
-    model: String(apiConfig.subModel ?? ''),
-    ...(apiConfig.subPresetId ? { presetId: apiConfig.subPresetId } : {}),
-    ...(apiConfig.subPresetFp ? { presetFp: apiConfig.subPresetFp } : {}),
-  };
-  return resolveEffectiveSlot(slot, presets);
+  const slot = normalizeDialogueSlot({
+    baseUrl: String(apiConfig?.subBaseUrl ?? ''),
+    apiKey: String(apiConfig?.subApiKey ?? ''),
+    model: String(apiConfig?.subModel ?? ''),
+  });
+  return isBlankApiSlot(slot) ? null : slot;
 }
 
 /** 判断配置是否具备发起对话/生成请求的最小必填项（地址与模型均非空）。 */
