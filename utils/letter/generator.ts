@@ -13,7 +13,7 @@
  *   - 篇幅观：不给数字，长度由角色性格 + 记忆决定（设计稿 §4.3）
  *   - 硬约束：至少一个只属于你们俩的具体细节 / 严禁暴露工具 / 落款齐全（§4.2）
  *
- * v1 边界：不做记忆宫殿召回、不做往期防重复召回、不做迟到信——后续版本再加。
+ * v2 边界：不做往期防重复召回（同一节日写过只带上封开头）——其余由调用方注入。
  */
 
 import type {
@@ -53,6 +53,8 @@ export interface GenerateLetterOptions {
     lateFor?: string;
     /** 防重复：上次在同一节日写过的开头句（有则要求换角度）。 */
     previousOpening?: string;
+    /** 记忆宫殿召回的久远共同回忆（信的「岁月感」素材，检索失败/未开宫殿时为空）。 */
+    palaceMemories?: string[];
 }
 
 /**
@@ -114,6 +116,13 @@ export function buildLetterPrompt(
     }
     if (memoryLines.length > 0) {
         sections.push(`## 你们之间的过往（只作底色，不是当下事实）\n${memoryLines.join('\n')}`);
+    }
+
+    // —— 3.5 记忆宫殿召回：提炼层之外的具体片段，生日/新年这类节点信的「岁月感」全靠它 ——
+    if (opts.palaceMemories && opts.palaceMemories.length > 0) {
+        sections.push(`## 你在记忆里翻出来的片段（久远的共同回忆）
+以下是记忆宫殿里想起来的具体片段，大多不在最近的聊天里，日期只是大致时间。写信时可以把它们当素材——「去年这个时候」「很久以前我们一起」这类细节就从这里捞；不用全用，挑真正想提的。：
+${opts.palaceMemories.map(m => `- ${m}`).join('\n')}`);
     }
 
     const baseContext = sections.join('\n\n');

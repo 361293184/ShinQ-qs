@@ -130,6 +130,7 @@ import { loadMusicPlaybackSnapshot } from '../context/MusicContext';
 import { acquireChatReply } from '../utils/chatReplyLock';
 import { getThinkingChainSettings } from '../utils/thinkingChainPrompt';
 import { recordRecallReceipt } from '../utils/memoryPalace/recallReceipts';
+import { hybridSearch } from '../utils/memoryPalace/hybridSearch';
 import { acceptRevision, trailingModelReply, type TurnPreview } from '../utils/chatTurnRevision';
 import { isModelReply } from '../utils/customApps/chatMessage';
 import { previewTurnRevision } from '../utils/chatTurnGeneration';
@@ -3496,6 +3497,29 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                 ? priorSame.body.replace(/\s+/g, ' ').trim().slice(0, 40)
                 : undefined;
 
+            // 记忆宫殿召回：生日/新年这类节点信最缺「久远的共同记忆」，检索一批具体片段作素材。
+            // 没开宫殿 / 没配 embedding / 检索失败 → 静默跳过，信照写。
+            const mpEmb = memoryPalaceConfig?.embedding;
+            let palaceMemories: string[] = [];
+            if (char.memoryPalaceEnabled && mpEmb?.baseUrl && mpEmb?.apiKey && mpEmb?.model) {
+                try {
+                    const uname = userProfile?.name || 'ta';
+                    const query = `${occasion.name}${occasion.label ? `（${occasion.label}）` : ''} 和 ${uname} 的共同回忆`;
+                    const hits = await hybridSearch(query, char.id, mpEmb, 6, remoteVectorConfig);
+                    palaceMemories = hits
+                        .map(h => {
+                            const d = new Date(h.node.createdAt);
+                            const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                            const content = h.node.content.replace(/\s+/g, ' ').trim().slice(0, 120);
+                            return content ? `[约 ${dateKey}] ${content}` : '';
+                        })
+                        .filter(Boolean)
+                        .slice(0, 6);
+                } catch (e) {
+                    console.error('[Letter] palace recall failed (信继续写):', e);
+                }
+            }
+
             const result = await generateLetter(
                 char,
                 userProfile,
@@ -3506,6 +3530,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                     egg: opts?.egg,
                     lateFor: opts?.lateFor,
                     previousOpening,
+                    palaceMemories,
                     daysTogether: calcDaysTogether(char.relationshipStartDate),
                     recentMessages: messages.slice(-40).map(m => ({ role: m.role, content: m.content })),
                 },
@@ -3590,7 +3615,6 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
 
             // 后台异步：把信全文分块进记忆宫殿（不阻塞拆信；未开宫殿的角色自动跳过）。
             // 这是「L3 召回层」的前提 —— 让信原文可被向量检索，而不是靠 prompt 硬塞全文。
-            const mpEmb = memoryPalaceConfig?.embedding;
             const mpLLM = memoryPalaceConfig?.lightLLM;
             if (char.memoryPalaceEnabled && mpEmb?.baseUrl && mpEmb?.apiKey && mpLLM?.baseUrl) {
                 void indexLetterToPalace(letter, char, userProfile?.name || '', mpEmb, mpLLM)
