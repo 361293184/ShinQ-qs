@@ -174,6 +174,7 @@ import { canHideShellBackdropWhenSettled, useReducedBlur } from '../utils/blurPo
 import AppErrorBoundary from './os/AppErrorBoundary';
 import AppLockScreen from './os/AppLockScreen';
 import { findAppLock, useAppLocks } from '../utils/appLock';
+import { FifthSlot, FifthRibbon, TRIP_HEIGHT, useFifthTrip } from './events/christmas/fifth/FifthPresence';
 import GlobalMiniPlayer from './os/GlobalMiniPlayer';
 import NavigationBall from './os/NavigationBall';
 import PersonaSimIndicator from './os/PersonaSimIndicator';
@@ -469,6 +470,8 @@ const PhoneShell: React.FC = () => {
   const deploymentNotice = useDeploymentNotice();
   const [settledApp, setSettledApp] = useState<AppID>(activeApp);
   const appLocks = useAppLocks();
+  const inFifthApp = activeApp === AppID.SpecialMoments;
+  const fifth = useFifthTrip(inFifthApp, isLocked || Boolean(findAppLock(appLocks, 'app', AppID.SpecialMoments, Date.now())));
   // 通话 App 卸载时不会挂起正在打的电话。进来时没锁的那一次就不再中途换成遮罩页，否则通话直接丢；下次进来再拦。
   const callOpenedUnlockedRef = useRef(false);
 
@@ -489,9 +492,11 @@ const PhoneShell: React.FC = () => {
   const topBannerCount = Number(showCallBanner) + Number(showDateBanner);
   useLayoutEffect(() => {
     const rootStyle = document.documentElement.style;
-    if (topBannerCount) rootStyle.setProperty('--sully-top-banners', `${topBannerCount * TOP_BANNER_REM}rem`);
+    if (topBannerCount || fifth.visible) rootStyle.setProperty('--sully-top-banners',
+        `calc(${topBannerCount * TOP_BANNER_REM}rem + ${fifth.visible ? TRIP_HEIGHT : 0}px)`);
     else rootStyle.removeProperty('--sully-top-banners');
-  }, [topBannerCount]);
+    return () => { rootStyle.removeProperty('--sully-top-banners'); };
+  }, [topBannerCount, fifth.visible]);
 
   // 冷启动「世界入场」是否已结束。结束前由 BootSequence 接管整屏（同时取代旧的黑屏 spinner）。
   const [spaceArrival] = useState(isUserSpaceArrival);
@@ -740,8 +745,9 @@ const PhoneShell: React.FC = () => {
 
   // 网页带着 ?install-app=<指纹> 打开：解锁、版本公告这些都过了，再进应用管理走链接安装（docs/custom-apps.md「安装的几条路」）。
   // 排在版本公告之后，免得公告盖在安装弹窗上；参数在这一刻读走并从地址栏去掉，刷新不重复触发。
+  // 只等本次要弹的那条（deferLauncher）：每次启动只弹一条，等整个队列看完（beforeBackupBlocked）的话，剩下的未读会让链接一直得不到处理。
   const installLinkTaken = useRef(false);
-  const installLinkReady = !beforeBackupBlocked && isDataLoaded && !isLocked && (bootDone || !bootAnimationEnabled);
+  const installLinkReady = !beforeUpdateBlocked && !deferLauncher && isDataLoaded && !isLocked && (bootDone || !bootAnimationEnabled);
   useEffect(() => {
     if (installLinkTaken.current || !installLinkReady) return;
     installLinkTaken.current = true;
@@ -1103,7 +1109,7 @@ const PhoneShell: React.FC = () => {
       case AppID.Handbook: return <HandbookApp />;
       case AppID.QQBridge: return <QQBridge />;
       case AppID.HotNews: return <HotNewsApp />;
-      case AppID.SpecialMoments: return <SpecialMomentsApp />;
+      case AppID.SpecialMoments: return null; // The stable slot below keeps a pending night alive across switches.
       case AppID.VRWorld: return <VRWorldApp />;
       case AppID.WorldHome: return <WorldHomeApp />;
       case AppID.CharCreatorDev: return <CharCreatorDevApp />;
@@ -1185,7 +1191,7 @@ const PhoneShell: React.FC = () => {
         style={
           shellPadsSafeArea
             // 有横条时让到 --chrome-top 底下：横条在状态栏下面那段，只让出安全区的话会被它盖住
-            ? { bottom: 0, paddingTop: topBannerCount ? 'var(--chrome-top)' : 'var(--safe-top)', paddingBottom: 'var(--safe-bottom)' }
+            ? { bottom: 0, paddingTop: topBannerCount || fifth.visible ? 'var(--chrome-top)' : 'var(--safe-top)', paddingBottom: 'var(--safe-bottom)' }
             : { bottom: 'var(--standalone-safe-area-bottom, 0px)' }
         }
       >
@@ -1206,6 +1212,13 @@ const PhoneShell: React.FC = () => {
                 </AppEnterStage>
               </Suspense>
             </AppErrorBoundary>
+            {fifth.keep && <FifthSlot foreground={inFifthApp} report={fifth.report} leave={closeApp} retryRef={fifth.retryRef}>
+              <AppErrorBoundary resetKey={AppID.SpecialMoments} onCloseApp={() => { fifth.report('idle'); closeApp(); }}>
+                <Suspense fallback={<AppLoadingFallback onReturn={closeApp} animationEnabled={theme.appLoadingAnimationEnabled !== false}/>}>
+                  <SpecialMomentsApp />
+                </Suspense>
+              </AppErrorBoundary>
+            </FifthSlot>}
             <CompanionSessionSlot foreground={activeApp === AppID.Companion} resume={() => openApp(AppID.Companion)}
               otherCallBars={Number(Boolean(suspendedCall && activeApp !== AppID.Call)) + Number(Boolean(suspendedDate && activeApp !== AppID.Date))}>
               {retain => <AppErrorBoundary resetKey={AppID.Companion} onCloseApp={() => { retain(false); closeApp(); }}>
@@ -1219,6 +1232,8 @@ const PhoneShell: React.FC = () => {
           {/* Overlays: Status Bar (Top) —— 常驻渲染：时钟/电量条由开关+平台默认决定显隐（StatusBar 内部 isStatusBarHidden），
               错误指示器、系统调试终端与开关无关、始终在。 */}
           <StatusBar />
+          {fifth.visible && <FifthRibbon state={fifth.state} foreground={inFifthApp} retryRef={fifth.retryRef}
+            leave={closeApp} resume={() => openApp(AppID.SpecialMoments)} dismiss={() => fifth.report('idle')}/>}
           
           {/* 两条横条画在 --chrome-top 末尾多出来的那段里（预留见上方 --sully-top-banners），通话条在上、见面条在下。 */}
           {showCallBanner && (
