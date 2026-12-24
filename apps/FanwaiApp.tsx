@@ -17,7 +17,8 @@ import { useOS } from '../context/OSContext';
 import { AppID, CharacterProfile, FanwaiStory, LetterRecord } from '../types';
 import { DB } from '../utils/db';
 import { resolveSubApiSlot } from '../utils/apiSlots';
-import { continueFanwai, type SubApiConfig } from '../utils/fanwaiGenerator';
+import { type SubApiConfig } from '../utils/fanwaiGenerator';
+import { fanwaiTaskStore, useFanwaiTask, useFanwaiTaskDeepLink } from '../utils/fanwai/fanwaiTaskStore';
 import { buildShelfSummaries } from '../utils/letter/shelf';
 import { saveLetterReply } from '../utils/letter/reply';
 import { storyParts } from '../components/fanwai/fanwaiVisual';
@@ -41,7 +42,9 @@ const FanwaiApp: React.FC = () => {
     const [charId, setCharId] = useState<string | null>(null);
     const [letterDetail, setLetterDetail] = useState<LetterRecord | null>(null);
     const [storyDetail, setStoryDetail] = useState<FanwaiStory | null>(null);
-    const [continuing, setContinuing] = useState(false);
+    const shelfTask = useFanwaiTask();
+    const fanwaiDeepLink = useFanwaiTaskDeepLink();
+    const continuing = shelfTask.status === 'loading' && shelfTask.kind === 'continue' && shelfTask.source === 'shelf';
 
     // 归一化 + 按角色聚合（只保留有内容的角色）。列表与计数都从这里取，避免多份派生状态。
     const summaries = useMemo(
@@ -116,8 +119,8 @@ const FanwaiApp: React.FC = () => {
         addToast(`已转发给 ${role.name}，ta 已经读到这篇番外`, 'success');
     };
 
-    /** 番外 → 续写：取原文末尾为上下文，AI 接续并追加进正文。 */
-    const handleContinue = async (story: FanwaiStory, direction: string) => {
+    /** 番外 → 续写：交给全局 store 后台跑，写好后点提示条深链回来落库。 */
+    const handleContinue = (story: FanwaiStory, direction: string) => {
         if (story.format === 'html' || continuing) return;
         const char = characters.find(c => c.id === story.charId);
         if (!char) { addToast('找不到这篇番外的角色', 'error'); return; }
@@ -127,30 +130,35 @@ const FanwaiApp: React.FC = () => {
             apiKey: resolvedSub?.apiKey || '',
             model: resolvedSub?.model || '',
         };
-        setContinuing(true);
-        try {
-            const res = await continueFanwai(char, story, subApi, direction || undefined);
-            if (res.ok && res.content) {
-                const updated: FanwaiStory = {
-                    ...story,
-                    content: story.content + '\n\n' + res.content,
-                    continuedAt: Date.now(),
-                };
-                setStoryDetail(updated);
-                updateFanwaiStory(updated.id, updated);
-                addToast('续写完成', 'success');
-            } else if (res.reason === 'no_sub_api') {
-                addToast('副 API 未配置，无法续写', 'error');
-            } else {
-                addToast('续写失败，重试？', 'error');
-            }
-        } catch (e) {
-            console.error('[Shelf] continue fanwai failed:', e);
-            addToast('续写失败，重试？', 'error');
-        } finally {
-            setContinuing(false);
-        }
+        fanwaiTaskStore.startContinue({ char, story, subApi, direction, source: 'shelf' });
     };
+
+    /** 全局提示条点「点我阅读」回到拾光：消费续写结果并落库，失败时回到原详情页重试。 */
+    useEffect(() => {
+        if (!fanwaiDeepLink) return;
+        const candidate = fanwaiTaskStore.getFor(fanwaiDeepLink);
+        // 只接拾光续写的深链，别误消费生成页任务（那条由 Chat 消费）
+        if (candidate.status === 'idle' || candidate.kind !== 'continue' || candidate.source !== 'shelf') return;
+        const entry = fanwaiTaskStore.consume(fanwaiDeepLink);
+        if (!entry || entry.status === 'loading') return;
+        const story = fanwaiStories.find(s => s.id === entry.storyId);
+        if (entry.status === 'ready') {
+            if (!story) { addToast('这篇番外已不存在，无法写入续写', 'error'); return; }
+            const updated: FanwaiStory = {
+                ...story,
+                content: entry.fullContent ?? (story.content + '\n\n' + entry.content),
+                continuedAt: Date.now(),
+            };
+            setCharId(story.charId);
+            setRoute('fanwai');
+            setStoryDetail(updated);
+            updateFanwaiStory(updated.id, updated);
+            addToast('续写完成', 'success');
+        } else {
+            if (story) { setCharId(story.charId); setRoute('fanwai'); setStoryDetail(story); }
+            addToast(entry.reason === 'no_sub_api' ? '副 API 未配置，无法续写' : '续写失败，点击重试', 'error');
+        }
+    }, [fanwaiDeepLink, fanwaiStories, updateFanwaiStory, addToast]);
 
     /** 来信 → 回信（与聊天页共用同一套：落库 + 幂等记忆 + 短期上下文）。 */
     const handleLetterReply = async (letter: LetterRecord, text: string) => {

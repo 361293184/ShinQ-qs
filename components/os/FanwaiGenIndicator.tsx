@@ -4,8 +4,8 @@ import { AppID } from '../../types';
 import { useFanwaiTask, fanwaiTaskStore } from '../../utils/fanwai/fanwaiTaskStore';
 import { Feather, CaretRight } from '@phosphor-icons/react';
 
-// 全局「番外」后台生成提示 —— 与 ChatBroadcast（「xx 正在回应」）同高度、同体量，挂在 PhoneShell。
-// 生成中离开私聊照样常驻；写好后变成「点我阅读」，点一下回到私聊直接看预览。
+// 全局「番外」后台生成/续写提示 —— 与 ChatBroadcast（「xx 正在回应」）同高度、同体量，挂在 PhoneShell。
+// 生成/续写中离开页面照样常驻；写好后变成「点我阅读」，点一下按来源深链回生成页或拾光详情页。
 const FanwaiGenIndicator: React.FC = () => {
     const task = useFanwaiTask();
     const { openApp, setActiveCharacterId, addToast } = useOS();
@@ -17,22 +17,36 @@ const FanwaiGenIndicator: React.FC = () => {
         const reason = task.status === 'error' ? task.reason : undefined;
         if (notifiedRef.current === startedAt) return;
         notifiedRef.current = startedAt;
-        if (task.status === 'ready') addToast('番外写好了，点上方提示阅读', 'success');
-        else addToast(reason === 'no_sub_api' ? '副 API 未配置，番外生成失败' : '番外生成失败，点击重试', 'error');
+        const isContinue = task.kind === 'continue';
+        if (task.status === 'ready') addToast(isContinue ? '番外续写好了，点上方提示阅读' : '番外写好了，点上方提示阅读', 'success');
+        else addToast(
+            reason === 'no_sub_api'
+                ? `副 API 未配置，番外${isContinue ? '续写' : '生成'}失败`
+                : `番外${isContinue ? '续写' : '生成'}失败，点击重试`,
+            'error',
+        );
     }, [task, addToast]);
 
     if (task.status === 'idle') return null;
 
     const ready = task.status === 'ready';
     const error = task.status === 'error';
-    const label = ready ? '番外写好了 · 点我阅读'
-        : error ? '番外生成失败 · 点击重试'
+    const isContinue = task.kind === 'continue';
+    const inProgress = isContinue
+        ? `番外续写中${task.charName ? ' · ' + task.charName : ''}`
         : `番外生成中${task.charName ? ' · ' + task.charName : ''}`;
+    const label = ready ? (isContinue ? '番外续写好了 · 点我阅读' : '番外写好了 · 点我阅读')
+        : error ? (isContinue ? '番外续写失败 · 点击重试' : '番外生成失败 · 点击重试')
+        : inProgress;
 
     const onTap = () => {
         fanwaiTaskStore.requestOpen(task.charId);
-        setActiveCharacterId(task.charId);
-        openApp(AppID.Chat);
+        if (task.source === 'shelf') {
+            openApp(AppID.Fanwai);
+        } else {
+            setActiveCharacterId(task.charId);
+            openApp(AppID.Chat);
+        }
     };
 
     return (

@@ -5,13 +5,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
     generateFanwai: vi.fn(),
+    continueFanwai: vi.fn(),
     getRecentMessagesByCharId: vi.fn(),
 }));
 
-vi.mock('../fanwaiGenerator', () => ({ generateFanwai: h.generateFanwai }));
+vi.mock('../fanwaiGenerator', () => ({ generateFanwai: h.generateFanwai, continueFanwai: h.continueFanwai }));
 vi.mock('../db', () => ({ DB: { getRecentMessagesByCharId: h.getRecentMessagesByCharId } }));
 
-import { fanwaiTaskStore, type FanwaiStartParams } from './fanwaiTaskStore';
+import { fanwaiTaskStore, type FanwaiContinueParams, type FanwaiStartParams } from './fanwaiTaskStore';
 
 const char = (id: string, name: string) => ({ id, name }) as FanwaiStartParams['char'];
 const params = (id: string, name: string): FanwaiStartParams => ({
@@ -21,11 +22,22 @@ const params = (id: string, name: string): FanwaiStartParams => ({
     opts: { styleId: 'healing', wordCount: 1000, wordCountIsCustom: false, pov: 'third', worldSetting: '' },
     meta: { style: 'healing', randomMode: false, wordCount: 1000, pov: 'third', worldSetting: '' },
 });
+const continueParams = (id: string, name: string, source: FanwaiContinueParams['source'] = 'shelf'): FanwaiContinueParams => ({
+    char: char(id, name),
+    story: {
+        id: 'story-1', charId: id, charName: name, style: 'healing', wordCount: 1000,
+        pov: 'third', worldSetting: '', content: '原文', createdAt: 0,
+    },
+    subApi: { baseUrl: 'https://api.example', apiKey: 'k', model: 'm' },
+    direction: '继续写',
+    source,
+});
 const flush = () => new Promise(r => setTimeout(r, 0));
 
 describe('fanwaiTaskStore', () => {
     beforeEach(() => {
         h.generateFanwai.mockReset();
+        h.continueFanwai.mockReset();
         h.getRecentMessagesByCharId.mockReset();
         h.getRecentMessagesByCharId.mockResolvedValue([]);
         // 每个用例从干净状态开始
@@ -112,5 +124,55 @@ describe('fanwaiTaskStore', () => {
         resolvers[0]({ ok: true, content: '旧番外' });
         await flush();
         expect(fanwaiTaskStore.getFor('c1')).toMatchObject({ status: 'ready', content: '新番外', startedAt: secondAt });
+    });
+
+    it('startContinue 同步进 loading，完成后消费拿到续写增量与合并全文', async () => {
+        let resolve!: (v: unknown) => void;
+        h.continueFanwai.mockReturnValue(new Promise(r => { resolve = r; }));
+
+        fanwaiTaskStore.startContinue(continueParams('c1', '小甲', 'shelf'));
+        expect(fanwaiTaskStore.get()).toMatchObject({
+            status: 'loading', kind: 'continue', source: 'shelf', storyId: 'story-1', charId: 'c1',
+        });
+        expect(fanwaiTaskStore.consume('c1')).toBeNull();
+
+        resolve({ ok: true, content: '续写片段' });
+        await flush();
+
+        expect(fanwaiTaskStore.get()).toMatchObject({ status: 'ready', kind: 'continue', content: '续写片段' });
+        const entry = fanwaiTaskStore.consume('c1');
+        expect(entry).toMatchObject({
+            status: 'ready', kind: 'continue', source: 'shelf', storyId: 'story-1',
+            content: '续写片段', baseContent: '原文', fullContent: '原文\n\n续写片段',
+        });
+        expect(fanwaiTaskStore.get().status).toBe('idle');
+    });
+
+    it('续写失败落成 error，并带上 source/storyId 供提示条深链', async () => {
+        h.continueFanwai.mockResolvedValue({ ok: false, reason: 'no_sub_api' });
+        fanwaiTaskStore.startContinue(continueParams('c1', '小甲', 'generator'));
+        await flush();
+        expect(fanwaiTaskStore.get()).toMatchObject({
+            status: 'error', kind: 'continue', source: 'generator', reason: 'no_sub_api',
+        });
+        expect(fanwaiTaskStore.consume('c1')).toMatchObject({ status: 'error' });
+    });
+
+    it('续写与生成混用时，同角色旧任务迟到结果也不覆盖新任务', async () => {
+        const resolvers: ((v: unknown) => void)[] = [];
+        h.generateFanwai.mockImplementation(() => new Promise(r => { resolvers.push(r); }));
+        h.continueFanwai.mockImplementation(() => new Promise(r => { resolvers.push(r); }));
+
+        fanwaiTaskStore.startContinue(continueParams('c1', '小甲'));
+        fanwaiTaskStore.start(params('c1', '小甲'));
+        await flush();
+
+        resolvers[1]({ ok: true, content: '新番外', format: 'text' });
+        await flush();
+        expect(fanwaiTaskStore.getFor('c1')).toMatchObject({ status: 'ready', kind: 'generate', content: '新番外' });
+
+        resolvers[0]({ ok: true, content: '旧续写' });
+        await flush();
+        expect(fanwaiTaskStore.getFor('c1')).toMatchObject({ status: 'ready', kind: 'generate', content: '新番外' });
     });
 });

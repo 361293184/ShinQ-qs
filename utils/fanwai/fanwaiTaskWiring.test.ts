@@ -10,6 +10,7 @@ const shell = read('../../components/PhoneShell.tsx');
 const indicator = read('../../components/os/FanwaiGenIndicator.tsx');
 const chat = read('../../apps/Chat.tsx');
 const genPage = read('../../components/fanwai/FanwaiGeneratePage.tsx');
+const shelf = read('../../apps/FanwaiApp.tsx');
 
 describe('番外后台生成 — 全局指示条接线', () => {
     it('PhoneShell 挂载了全局指示条', () => {
@@ -41,5 +42,26 @@ describe('番外后台生成 — 全局指示条接线', () => {
         expect(genPage).toContain('fanwaiTaskStore.consume(char.id)');
         expect(genPage).toContain('<span>后台生成</span>');
         expect(genPage).toContain('可以先去别的页面，写好后点顶部提示回来读');
+    });
+
+    it('提示条按 kind/source 区分续写文案与深链去向', () => {
+        expect(indicator).toContain('番外续写好了 · 点我阅读');
+        expect(indicator).toContain('番外续写中');
+        expect(indicator).toContain("openApp(AppID.Fanwai)");
+    });
+
+    it('Chat 不抢拾光续写的深链', () => {
+        expect(chat).toContain("task.source === 'shelf'");
+        expect(chat).toContain("if (fanwaiDeepLink && char?.id === fanwaiDeepLink && !isShelfTask)");
+    });
+
+    it('生成页与拾光两处续写都交给 store，拾光消费深链后落库', () => {
+        expect(genPage).toContain("fanwaiTaskStore.startContinue(");
+        expect(genPage).toContain("source: 'generator'");
+        expect(genPage).toContain('entry.fullContent ?? entry.content');
+        expect(shelf).toContain("fanwaiTaskStore.startContinue(");
+        expect(shelf).toContain("source: 'shelf'");
+        expect(shelf).toContain('useFanwaiTaskDeepLink()');
+        expect(shelf).toContain('updateFanwaiStory(updated.id, updated)');
     });
 });

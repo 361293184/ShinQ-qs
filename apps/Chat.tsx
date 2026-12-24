@@ -329,7 +329,10 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
     const fanwaiDeepLink = useFanwaiTaskDeepLink();
     // 全局番外指示条点「点我阅读」：切回对应角色并直接打开番外页（预览由 store 消费）
     useEffect(() => {
-        if (fanwaiDeepLink && char?.id === fanwaiDeepLink) {
+        // 拾光续写的深链由 FanwaiApp 消费，Chat 不抢
+        const task = fanwaiTaskStore.get();
+        const isShelfTask = task.status !== 'idle' && task.source === 'shelf';
+        if (fanwaiDeepLink && char?.id === fanwaiDeepLink && !isShelfTask) {
             setFanwaiOpen(true);
             fanwaiTaskStore.clearDeepLink();
         }

@@ -11,7 +11,7 @@ import { useEffect, useState } from 'react';
 import { APIConfig, CharacterProfile, FanwaiStory, UserProfile } from '../../types';
 import {
     FANWAI_STYLE_PRESETS, FANWAI_WORD_COUNTS, FANWAI_POVS, FANWAI_FORM_LS_KEY,
-    createFanwaiStoryId, continueFanwai,
+    createFanwaiStoryId,
 } from '../../utils/fanwaiGenerator';
 import TokenImg from '../os/TokenImg';
 import { FanwaiHtmlType, FanwaiGenMode, detectBuiltinHtmlType, HTML_TYPE_LABELS, detectExplicitQuantity, extractHtmlSize } from '../../utils/fanwai/formatDetector';
@@ -75,7 +75,6 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
     // 续写状态
     const [showContinueModal, setShowContinueModal] = useState(false);
     const [continueDirection, setContinueDirection] = useState('');
-    const [continuing, setContinuing] = useState(false);
 
     // 记住上次选择（localStorage）
     useEffect(() => {
@@ -106,18 +105,25 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
     const task = useFanwaiTask();
     const myTask = task.status === 'idle' ? null : task.charId === char?.id ? task : null;
     const generating = myTask?.status === 'loading';
+    const continuing = myTask?.status === 'loading' && myTask?.kind === 'continue';
 
-    // 后台生成结果回到页面：深链切回（mount）或本页生成完成时消费掉，直接显示预览。
+    // 后台生成/续写结果回到页面：深链切回（mount）或本页完成时消费掉，直接显示预览。
     useEffect(() => {
         if (!char) return;
         const entry = fanwaiTaskStore.consume(char.id);
         if (!entry) return;
         if (entry.status === 'ready') {
-            setGenerated(entry.content);
-            setGeneratedFormat(entry.format);
-            setGeneratedHtmlType(entry.htmlType);
-            setResultMeta(entry.meta);
-            setCollected(false);
+            if (entry.kind === 'continue') {
+                // 续写返回增量，fullContent 带着原文；页面卸载后回来也能恢复完整正文
+                setGenerated(entry.fullContent ?? entry.content);
+                setCollected(false);
+            } else {
+                setGenerated(entry.content);
+                setGeneratedFormat(entry.format);
+                setGeneratedHtmlType(entry.htmlType);
+                setResultMeta(entry.meta);
+                setCollected(false);
+            }
         }
     }, [char?.id, myTask?.status, myTask?.startedAt]);
 
@@ -201,45 +207,29 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
         }
     };
 
-    // 续写：仅纯文字番外。AI 接续生成并追加进预览正文末尾，随收藏保存完整内容。
-    const handleContinue = async () => {
+    // 续写：仅纯文字番外。交给全局 store 后台跑，结果与生成一样靠提示条深链回来消费。
+    const handleContinue = () => {
         if (!char || !generated || generatedFormat === 'html') return;
-        if (continuing) return;
+        if (generating) return;
         if (!subApi.baseUrl || !subApi.apiKey || !subApi.model) {
             addToast('请先在设置 → 副 API 配置 填入副 API（续写走副 API）', 'info');
             return;
         }
         setShowContinueModal(false);
-        setContinuing(true);
-        try {
-            // 构造临时 FanwaiStory 供 continueFanwai 读取原文（content/pov/worldSetting）
-            const tempStory: FanwaiStory = {
-                id: createFanwaiStoryId(),
-                charId: char.id,
-                charName: char.name,
-                style: randomMode ? 'random' : style,
-                wordCount: randomMode ? 0 : wordCount,
-                pov: randomMode ? 'third' : pov,
-                worldSetting,
-                content: generated,
-                createdAt: Date.now(),
-            };
-            const res = await continueFanwai(char, tempStory, subApi, continueDirection || undefined);
-            if (res.ok && res.content) {
-                setGenerated(prev => prev + '\n\n' + res.content);
-                setCollected(false); // 续写后内容变化，允许重新收藏（若已收藏则重置收藏态）
-                addToast('续写完成', 'success');
-            } else if (res.reason === 'no_sub_api') {
-                addToast('副 API 未配置，无法续写', 'error');
-            } else {
-                addToast('续写失败，重试？', 'error');
-            }
-        } catch {
-            addToast('续写失败，重试？', 'error');
-        } finally {
-            setContinuing(false);
-            setContinueDirection('');
-        }
+        // 构造临时 FanwaiStory 供 continueFanwai 读取原文（content/pov/worldSetting）
+        const tempStory: FanwaiStory = {
+            id: createFanwaiStoryId(),
+            charId: char.id,
+            charName: char.name,
+            style: randomMode ? 'random' : style,
+            wordCount: randomMode ? 0 : wordCount,
+            pov: randomMode ? 'third' : pov,
+            worldSetting,
+            content: generated,
+            createdAt: Date.now(),
+        };
+        fanwaiTaskStore.startContinue({ char, story: tempStory, subApi, direction: continueDirection, source: 'generator' });
+        setContinueDirection('');
     };
 
     // 生成的正文按段落拆分，首行为书名
@@ -533,7 +523,7 @@ export default function FanwaiGeneratePage({ char, userProfile, apiConfig, addTo
                             <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-[#1F1F1F] animate-spin" />
                             <span className="absolute inset-0 flex items-center justify-center text-xl text-[#1F1F1F]">✎</span>
                         </div>
-                        <p className="text-xs font-semibold text-[#666666]">正在为 ta 编织故事…</p>
+                        <p className="text-xs font-semibold text-[#666666]">{continuing ? '正在为 ta 续写故事…' : '正在为 ta 编织故事…'}</p>
                         <p className="text-[10px] text-[#9A9A9A] text-center">可以先去别的页面，写好后点顶部提示回来读</p>
                     </div>
                 </div>
