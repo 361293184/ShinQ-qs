@@ -107,7 +107,7 @@ export async function mapOpaqueRow(store: string, row: any, map: (value: any) =>
  * 带进备份会让上游导入在 objectStoreNames.contains(table) 处抛「备份数据表无效」。
  * 只在这些表的分片上跳过；本机数据库不动，导回二改版时原有数据仍在。
  */
-const UPSTREAM_INCOMPATIBLE_STORES = new Set(['fanwai_stories', 'collected_letters', 'novel_reader_books']);
+const UPSTREAM_INCOMPATIBLE_STORES = new Set(['fanwai_stories', 'collected_letters', 'novel_reader_books', 'watch_records']);
 const mediaAsset = (id: string) => !id.startsWith(calibratedDeliveryPrefix) && (id === 'friend_feed_v1' || !isActivityTextAsset(id));
 // 设置键默认进备份，只有这里登记的本机状态不带：漏带一个键，用户以为备份是全的，丢了就找不回；多带一个本机状态只是要排除一次。
 // 导入中标记（(im|ex)port.*progress）、各项长任务的中断留痕（taskTrace.ts 的 isTaskTraceKey）、

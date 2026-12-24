@@ -1150,6 +1150,7 @@ describe('upstream-compatible export', () => {
             };
             // 测试用的 IndexedDB 可能停在旧 schema，没这张表就跳过 seed
             if (Array.from(db.objectStoreNames).includes('novel_reader_books')) rows.novel_reader_books = [{ id: 'nr-1', title: '共读' }];
+            if (Array.from(db.objectStoreNames).includes('watch_records')) rows.watch_records = [{ id: 'wr-1', fingerprint: 'fp-1' }];
             await commitSpaceRows(db, rows);
         }
     };
@@ -1160,39 +1161,43 @@ describe('upstream-compatible export', () => {
         return { zip, manifest };
     };
 
-    it('普通导出带着两张自研表，兼容导出整块摘掉', async () => {
+    it('普通导出带着自研表，兼容导出整块摘掉', async () => {
         await seed();
         const normal = await archiveOf(false);
         expect(normal.manifest.spaces[0].stores).toHaveProperty('fanwai_stories');
         expect(normal.manifest.spaces[0].stores).toHaveProperty('collected_letters');
         if (await hasTable('default', 'novel_reader_books')) expect(normal.manifest.spaces[0].stores).toHaveProperty('novel_reader_books');
+        if (await hasTable('default', 'watch_records')) expect(normal.manifest.spaces[0].stores).toHaveProperty('watch_records');
 
         const compatible = await archiveOf(true);
         for (const space of compatible.manifest.spaces) {
             expect(space.stores).not.toHaveProperty('fanwai_stories');
             expect(space.stores).not.toHaveProperty('collected_letters');
             expect(space.stores).not.toHaveProperty('novel_reader_books');
+            expect(space.stores).not.toHaveProperty('watch_records');
         }
         const names = Object.keys(compatible.zip.files);
         expect(names.some(name => name.includes('/fanwai_stories.'))).toBe(false);
         expect(names.some(name => name.includes('/collected_letters.'))).toBe(false);
         expect(names.some(name => name.includes('/novel_reader_books.'))).toBe(false);
+        expect(names.some(name => name.includes('/watch_records.'))).toBe(false);
     });
 
-    it('兼容导出不会清掉本机的三张表', async () => {
+    it('兼容导出不会清掉本机的自研表', async () => {
         await seed();
         await archiveOf(true);
         const db = await openSpaceDB('default');
         expect((await readSpaceStore(db, 'fanwai_stories')).map(row => row.id)).toEqual(['fw-1']);
         expect((await readSpaceStore(db, 'collected_letters')).map(row => row.id)).toEqual(['cl-1']);
         if (await hasTable('default', 'novel_reader_books')) expect((await readSpaceStore(db, 'novel_reader_books')).map(row => row.id)).toEqual(['nr-1']);
+        if (await hasTable('default', 'watch_records')) expect((await readSpaceStore(db, 'watch_records')).map(row => row.id)).toEqual(['wr-1']);
     });
 
     it('兼容表清单覆盖全部上游没有的表', () => {
         const src = readFileSync(fileURLToPath(new URL('./userSpaceBackup.ts', import.meta.url)), 'utf8');
         const match = src.match(/UPSTREAM_INCOMPATIBLE_STORES\s*=\s*new Set\(\[([^\]]+)\]\)/);
         expect(match).not.toBeNull();
-        for (const name of ['fanwai_stories', 'collected_letters', 'novel_reader_books']) expect(match![1]).toContain(name);
+        for (const name of ['fanwai_stories', 'collected_letters', 'novel_reader_books', 'watch_records']) expect(match![1]).toContain(name);
     });
 });
 
